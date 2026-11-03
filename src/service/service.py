@@ -14,7 +14,6 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
-from starlette.requests import Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -265,32 +264,62 @@ async def info() -> ServiceMetadata:
         default_model=None,  # Model selection is server-internal
         endpoints=[
             EndpointInfo(
-                path="/sync_section/{agent_id}/{section_id}",
-                method="POST",
-                description="Sync LangGraph state with manually edited section content from database. Uses LLM to extract structured data from Tiptap text and updates agent state. Common section IDs: 45=interview, 46=icp, 48=pain, 49=deep_fear, 50=payoffs, 52=signature_method, 53=mistakes, 54=prize.",
-                parameters={
-                    "agent_id": "Agent identifier (currently only 'fitness_buddy' supported)",
-                    "section_id": "Section ID integer from database (e.g., 48 for pain, 46 for icp, 45 for interview)",
-                    "user_id": "User identifier (required query parameter)",
-                    "thread_id": "Thread/conversation identifier (required query parameter)"
-                },
-                example="/sync_section/fitness_buddy/48?user_id=12&thread_id=3ab280c6-44ee-416d-87f9-73aad616c8ec"
+                path="/sections/{agent_id}",
+                method="GET",
+                description="List every section of a conversation, in order, with its status.",
+                parameters={"user_id": "User identifier (query)", "thread_id": "Conversation identifier (query)"},
+                example="/sections/fitness_buddy?user_id=12&thread_id=<thread_id>",
             ),
             EndpointInfo(
-                path="/refine_section/{agent_id}/{section_id}",
-                method="POST",
-                description="Refine section content using AI. Accepts JSON body with user_id, thread_id, and refinement_prompt. Returns refined content (plain text + Tiptap format). Does NOT save to database. Common section IDs: 45=interview, 46=icp, 48=pain, 49=deep_fear, 50=payoffs, 52=signature_method, 53=mistakes, 54=prize.",
+                path="/sections/{agent_id}/{section_id}",
+                method="GET",
+                description="One section's saved content as plain text, or section=null if nothing is saved yet.",
                 parameters={
-                    "agent_id": "Agent identifier - path parameter (currently only 'fitness_buddy' supported)",
-                    "section_id": "Section ID integer from database - path parameter (e.g., 48 for pain, 46 for icp, 45 for interview)",
-                    "body.user_id": "User identifier (integer, required in JSON body)",
-                    "body.thread_id": "Thread/conversation identifier (string, required in JSON body)",
-                    "body.refinement_prompt": "User's refinement instruction (string, can be long text, required in JSON body)"
+                    "section_id": "goals, profile, schedule, preferences or nutrition",
+                    "user_id": "User identifier (query)",
+                    "thread_id": "Conversation identifier (query)",
                 },
-                example='curl -X POST http://localhost:8080/refine_section/fitness_buddy/48 -H "Content-Type: application/json" -d \'{"user_id": 12, "thread_id": "3ab280c6-44ee-416d-87f9-73aad616c8ec", "refinement_prompt": "Make it more concise"}\''
+                example="/sections/fitness_buddy/goals?user_id=12&thread_id=<thread_id>",
+            ),
+            EndpointInfo(
+                path="/sections/{agent_id}/{section_id}/refine",
+                method="POST",
+                description="Suggest an AI rewrite of one section following an instruction. Returns the suggestion only; nothing is saved.",
+                parameters={
+                    "body.user_id": "User identifier",
+                    "body.thread_id": "Conversation identifier",
+                    "body.refinement_prompt": "How to rewrite it, e.g. 'Make it more concise'",
+                },
+                example='{"user_id": 12, "thread_id": "<thread_id>", "refinement_prompt": "Make it more concise"}',
+            ),
+            EndpointInfo(
+                path="/sections/{agent_id}/{section_id}",
+                method="PUT",
+                description="Save edited content for one section, to both the database row and the conversation's checkpointed state (which the plan is built from).",
+                parameters={"body.user_id": "User identifier", "body.thread_id": "Conversation identifier", "body.text": "New plain-text content"},
+                example='{"user_id": 12, "thread_id": "<thread_id>", "text": "..."}',
+            ),
+            EndpointInfo(
+                path="/business_plan/{agent_id}",
+                method="GET / POST",
+                description="GET reads a conversation's saved final plan (markdown); POST saves an edited one. No regeneration.",
+                parameters={"user_id": "User identifier", "thread_id": "Conversation identifier", "body.markdown": "POST only: the edited plan"},
+                example="/business_plan/fitness_buddy?user_id=12&thread_id=<thread_id>",
             ),
         ]
     )
+
+
+def _get_agent_or_404(agent_id: str) -> AgentGraph:
+    """Look up an agent, treating an unknown id as a client error.
+
+    get_agent is a plain dict lookup, so an unknown id used to escape as a KeyError
+    and come back as a 500.
+    """
+    try:
+        return get_agent(agent_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Unknown agent: {agent_id}")
 
 
 async def _handle_input(user_input: UserInput, agent: AgentGraph, agent_id: str) -> tuple[dict[str, Any], UUID]:
@@ -417,7 +446,7 @@ async def invoke(user_input: UserInput, agent_id: str = DEFAULT_AGENT) -> Invoke
     # you'd want to include it. You could update the API to return a list of ChatMessages
     # in that case.
     
-    agent: AgentGraph = get_agent(agent_id)
+    agent: AgentGraph = _get_agent_or_404(agent_id)
     kwargs, run_id = await _handle_input(user_input, agent, agent_id)
     
     logger.info(f"INVOKE_REQUEST: run_id={run_id}")
@@ -460,8 +489,12 @@ async def invoke(user_input: UserInput, agent_id: str = DEFAULT_AGENT) -> Invoke
         # Get the latest state to include section data
         state = await agent.aget_state(config=kwargs["config"])
         if "current_section" in state.values:
-            current_section_enum = state.values["current_section"]
-            current_section_id = current_section_enum.value  # Use the string value
+            from agents.fitness_buddy.enums import SectionID
+
+            # Read back from the checkpoint, so it may be a plain str rather than the
+            # enum (the Postgres saver stores str-valued channels inline as JSON).
+            current_section_enum = SectionID(state.values["current_section"])
+            current_section_id = current_section_enum.value
             section_state = state.values.get("section_states", {}).get(current_section_id)
             # Resolve the section template from the agent's own registry.
             # fitness_buddy has no section->DB-id mapping, so database_id stays None.
@@ -682,48 +715,6 @@ async def message_generator(
                     if key in ['tool_calls', 'additional_kwargs', 'invalid_tool_calls']:
                         logger.debug(f"Skipping function call tuple: {key}")
                         continue
-                    # Skip internal extraction field names that might leak from structured output
-                    # These are field names from our data models that shouldn't appear in user stream
-                    extraction_fields = [
-                        # Interview fields
-                        'client_name', 'company_name', 'preferred_name', 'industry', 'specialty', 
-                        'career_highlight', 'client_outcomes', 'specialized_skills', 'awards_media',
-                        'published_content', 'notable_partners',
-                        # ICP fields
-                        'icp_nickname', 'icp_role_identity', 'icp_context_scale', 'icp_industry_sector_context',
-                        'icp_demographics', 'icp_interests', 'icp_values', 'icp_golden_insight',
-                        # Pain fields
-                        'pain1_symptom', 'pain1_struggle', 'pain1_cost', 'pain1_consequence',
-                        'pain2_symptom', 'pain2_struggle', 'pain2_cost', 'pain2_consequence',
-                        'pain3_symptom', 'pain3_struggle', 'pain3_cost', 'pain3_consequence',
-                        # Deep Fear fields
-                        'deep_fear', 'golden_insight',
-                        # Payoffs fields
-                        'payoff1_objective', 'payoff1_desire', 'payoff1_without', 'payoff1_resolution',
-                        'payoff2_objective', 'payoff2_desire', 'payoff2_without', 'payoff2_resolution',
-                        'payoff3_objective', 'payoff3_desire', 'payoff3_without', 'payoff3_resolution',
-                        # Signature Method fields
-                        'method_name', 'sequenced_principles', 'principle_descriptions', 'principles',
-                        # Mistakes fields
-                        'mistakes',
-                        # Prize fields
-                        'prize_statement', 'prize_category', 'refined_prize',
-                        # Social Pitch fields - NAME
-                        'user_name', 'user_position',
-                        # Social Pitch fields - SAME
-                        'business_category', 'target_customer', 'same_statement',
-                        # Social Pitch fields - FAME
-                        'fame_tier', 'fame_statement', 'achievement_details',
-                        # Social Pitch fields - PAIN
-                        'ideal_clients', 'broad_challenge', 'pain_statement',
-                        # Social Pitch fields - AIM
-                        'current_project_category', 'project_description', 'aim_statement',
-                        # Social Pitch fields - GAME
-                        'vision_approach', 'bigger_vision', 'game_statement',
-                    ]
-                    if key in extraction_fields:
-                        logger.debug(f"Skipping internal extraction field: {key}")
-                        continue
                     # Store parts in temporary dict
                     logger.debug(f"Processing tuple: {key}")
                     current_message[key] = value
@@ -743,58 +734,16 @@ async def message_generator(
                     processed_messages.append(_create_ai_message(current_message))
 
             for message in processed_messages:
-                # TEMP DEBUG: print the raw message structure to diagnose content KeyError
-                logger.info(f"🪵 RAW_MESSAGE: {repr(message)}")
-                
                 try:
                     # FIX: Skip processing for internal, content-less messages from structured_output calls
                     if isinstance(message, AIMessage) and not message.content:
                         if message.tool_calls or message.invalid_tool_calls:
-                            logger.info(f"🚫 SKIPPING internal tool_call message: {repr(message)}")
+                            logger.debug("Skipping internal tool_call message")
                             continue
                     
-                    # Skip messages that appear to be internal data extraction results
-                    # These might have content but are from structured output calls
-                    if isinstance(message, AIMessage) and message.content:
-                        # Check if content looks like field names or extracted data
-                        content_lower = message.content.lower() if isinstance(message.content, str) else ""
-                        extraction_fields = [
-                            # Interview fields
-                            'client_name', 'company_name', 'preferred_name', 'industry', 'specialty', 
-                            'career_highlight', 'client_outcomes', 'specialized_skills', 'awards_media',
-                            'published_content', 'notable_partners',
-                            # ICP fields
-                            'icp_nickname', 'icp_role_identity', 'icp_context_scale', 'icp_industry_sector_context',
-                            'icp_demographics', 'icp_interests', 'icp_values', 'icp_golden_insight',
-                            # Pain fields
-                            'pain1_symptom', 'pain1_struggle', 'pain1_cost', 'pain1_consequence',
-                            'pain2_symptom', 'pain2_struggle', 'pain2_cost', 'pain2_consequence',
-                            'pain3_symptom', 'pain3_struggle', 'pain3_cost', 'pain3_consequence',
-                            # Deep Fear fields
-                            'deep_fear', 'golden_insight',
-                            # Payoffs fields
-                            'payoff1_objective', 'payoff1_desire', 'payoff1_without', 'payoff1_resolution',
-                            'payoff2_objective', 'payoff2_desire', 'payoff2_without', 'payoff2_resolution',
-                            'payoff3_objective', 'payoff3_desire', 'payoff3_without', 'payoff3_resolution',
-                            # Signature Method fields
-                            'method_name', 'sequenced_principles', 'principle_descriptions', 'principles',
-                            # Mistakes fields
-                            'mistakes',
-                            # Prize fields
-                            'prize_statement', 'prize_category', 'refined_prize',
-                            # Social Pitch fields
-                            'user_name', 'user_position', 'business_category', 'target_customer', 
-                            'same_statement', 'fame_tier', 'fame_statement', 'achievement_details',
-                            'ideal_clients', 'broad_challenge', 'pain_statement', 'current_project_category',
-                            'project_description', 'aim_statement', 'vision_approach', 'bigger_vision', 'game_statement',
-                        ]
-                        if any(field in content_lower for field in extraction_fields):
-                            logger.debug(f"Skipping potential extraction data message: {message.content[:50]}...")
-                            continue
-
-                    logger.info(f"🔧 CONVERTING message type: {type(message).__name__}")
+                    logger.debug(f"CONVERTING message type: {type(message).__name__}")
                     chat_message = langchain_to_chat_message(message)
-                    logger.info(f"✅ CONVERSION SUCCESS for {type(message).__name__}")
+                    logger.debug(f"CONVERSION SUCCESS for {type(message).__name__}")
                     chat_message.run_id = str(run_id)
                 except Exception as e:
                     logger.error(f"❌ CONVERSION FAILED: {e}")
@@ -955,6 +904,9 @@ async def stream(user_input: StreamInput, agent_id: str = DEFAULT_AGENT, request
 
     Set `stream_tokens=false` to return intermediate messages but not token-by-token.
     """
+    # Must happen here, not inside message_generator: by the time the generator
+    # runs, the 200 status line has already been sent.
+    _get_agent_or_404(agent_id)
     return StreamingResponse(
         message_generator(user_input, agent_id, request),
         media_type="text/event-stream",
@@ -1026,471 +978,6 @@ def history(input: ChatHistoryInput) -> ChatHistory:
         logger.error(f"=== HISTORY_ERROR: thread_id={input.thread_id} ===")
         logger.error(f"HISTORY_ERROR: {str(e)}")
         raise HTTPException(status_code=500, detail="Unexpected error")
-
-
-@router.get("/check_agent_state/{agent_id}")
-async def check_agent_state(
-    agent_id: str,
-    user_id: int,
-    thread_id: str,
-    section_id: str | None = None,
-):
-    """
-    Check if agent has read the latest database updates.
-    
-    This endpoint compares:
-    1. Current section content in Supabase database
-    2. Current section content in LangGraph agent state
-    
-    Returns a comparison showing if they match.
-    
-    Args:
-        agent_id: Agent identifier (e.g., "fitness_buddy")
-        user_id: User identifier
-        thread_id: Thread/conversation identifier
-        section_id: Optional section ID to check (e.g., "mission", "idea")
-                    If not provided, checks all sections
-    
-    Returns:
-        Comparison result showing database vs agent state
-    """
-    logger.info(f"=== CHECK_AGENT_STATE: agent_id={agent_id}, thread_id={thread_id} ===")
-    
-    try:
-        # Get agent
-        agent: AgentGraph = get_agent(agent_id)
-        
-        # Get agent state
-        config = RunnableConfig(
-            configurable={
-                "thread_id": thread_id,
-                "user_id": user_id
-            }
-        )
-        
-        state_snapshot = await agent.aget_state(config)
-        if not state_snapshot or not state_snapshot.values:
-            return {
-                "success": False,
-                "message": "No agent state found for this thread",
-                "thread_id": thread_id,
-            }
-        
-        agent_state = state_snapshot.values
-        agent_section_states = agent_state.get("section_states", {})
-        
-        # Get database state from Supabase
-        from integrations.supabase.supabase_client import SupabaseClient
-        client = SupabaseClient()
-        
-        # Build query
-        query = client.client.table("section_states")\
-            .select("*")\
-            .eq("user_id", user_id)\
-            .eq("thread_id", thread_id)\
-            .eq("agent_id", agent_id)
-        
-        if section_id:
-            query = query.eq("section_id", section_id)
-        
-        result = query.execute()
-        db_section_states = result.data if result.data else []
-        
-        # Compare database vs agent state
-        comparison = []
-        
-        if section_id:
-            # Check specific section
-            db_state = next((s for s in db_section_states if s["section_id"] == section_id), None)
-            agent_state_data = agent_section_states.get(section_id)
-            
-            if db_state:
-                db_content = db_state.get("content", {})
-                db_plain_text = db_state.get("plain_text", "")
-                db_updated = db_state.get("updated_at")
-                
-                if agent_state_data:
-                    # agent_state_data is a SectionState Pydantic model, not a dict
-                    agent_content = agent_state_data.content
-                    if agent_content:
-                        agent_plain_text = agent_content.plain_text or ""
-                        # Extract text from TiptapDocument if needed
-                        if hasattr(agent_content, 'content') and agent_content.content:
-                            # Try to extract text from Tiptap structure
-                            def get_text_from_tiptap(node):
-                                if hasattr(node, 'content') and node.content:
-                                    if hasattr(node, 'text'):
-                                        return node.text
-                                    return "".join(get_text_from_tiptap(c) for c in node.content)
-                                return ""
-                            agent_plain_text = "".join(get_text_from_tiptap(p) for p in agent_content.content.content) if agent_content.content.content else agent_plain_text
-                    else:
-                        agent_plain_text = ""
-                    agent_status = agent_state_data.status.value if hasattr(agent_state_data.status, 'value') else str(agent_state_data.status)
-                else:
-                    agent_content = None
-                    agent_plain_text = ""
-                    agent_status = "not_in_state"
-                
-                # Extract text for comparison
-                def extract_text(data):
-                    if isinstance(data, str):
-                        return data
-                    if isinstance(data, dict):
-                        if "plain_text" in data:
-                            return data["plain_text"]
-                        if "text" in data:
-                            return data["text"]
-                        # Try to extract from Tiptap structure
-                        if "content" in data and isinstance(data["content"], list):
-                            def get_text(node):
-                                if isinstance(node, dict):
-                                    if "text" in node:
-                                        return node["text"]
-                                    if "content" in node:
-                                        return "".join(get_text(c) for c in node["content"])
-                                return ""
-                            return "".join(get_text(n) for n in data["content"])
-                    return ""
-                
-                db_text = extract_text(db_content) or db_plain_text
-                agent_text = agent_plain_text or extract_text(agent_content)
-                
-                comparison.append({
-                    "section_id": section_id,
-                    "database": {
-                        "has_content": bool(db_content),
-                        "text_preview": db_text[:200] if db_text else None,
-                        "text_length": len(db_text),
-                        "updated_at": db_updated,
-                    },
-                    "agent_state": {
-                        "has_content": bool(agent_content),
-                        "text_preview": agent_text[:200] if agent_text else None,
-                        "text_length": len(agent_text),
-                        "status": agent_status,
-                    },
-                    "match": db_text.strip() == agent_text.strip() if (db_text and agent_text) else False,
-                    "synced": bool(agent_content) and db_text.strip() == agent_text.strip(),
-                })
-            else:
-                comparison.append({
-                    "section_id": section_id,
-                    "database": {"has_content": False},
-                    "agent_state": {
-                        "has_content": bool(agent_state_data),
-                        "status": agent_state_data.status.value if agent_state_data and hasattr(agent_state_data.status, 'value') else (str(agent_state_data.status) if agent_state_data else "not_in_state"),
-                    },
-                    "match": False,
-                    "synced": False,
-                    "message": "Section not found in database",
-                })
-        else:
-            # Check all sections
-            db_sections_by_id = {s["section_id"]: s for s in db_section_states}
-            
-            all_section_ids = set(list(db_sections_by_id.keys()) + list(agent_section_states.keys()))
-            
-            for sid in all_section_ids:
-                db_state = db_sections_by_id.get(sid)
-                agent_state_data = agent_section_states.get(sid)
-                
-                if db_state:
-                    db_content = db_state.get("content", {})
-                    db_plain_text = db_state.get("plain_text", "")
-                    db_updated = db_state.get("updated_at")
-                    
-                    def extract_text(data):
-                        if isinstance(data, str):
-                            return data
-                        if isinstance(data, dict):
-                            if "plain_text" in data:
-                                return data["plain_text"]
-                            if "text" in data:
-                                return data["text"]
-                        return ""
-                    
-                    db_text = extract_text(db_content) or db_plain_text
-                    
-                    if agent_state_data:
-                        # agent_state_data is a SectionState Pydantic model, not a dict
-                        agent_content = agent_state_data.content
-                        if agent_content:
-                            agent_plain_text = agent_content.plain_text or ""
-                            # Extract text from TiptapDocument if needed
-                            if hasattr(agent_content, 'content') and agent_content.content:
-                                def get_text_from_tiptap(node):
-                                    if hasattr(node, 'content') and node.content:
-                                        if hasattr(node, 'text'):
-                                            return node.text
-                                        return "".join(get_text_from_tiptap(c) for c in node.content)
-                                    return ""
-                                agent_plain_text = "".join(get_text_from_tiptap(p) for p in agent_content.content.content) if agent_content.content.content else agent_plain_text
-                        else:
-                            agent_plain_text = ""
-                        agent_text = agent_plain_text or extract_text(agent_content) if agent_content else ""
-                        agent_status = agent_state_data.status.value if hasattr(agent_state_data.status, 'value') else str(agent_state_data.status)
-                    else:
-                        agent_text = ""
-                        agent_status = "not_in_state"
-                    
-                    comparison.append({
-                        "section_id": sid,
-                        "database": {
-                            "has_content": bool(db_content),
-                            "text_length": len(db_text),
-                            "updated_at": db_updated,
-                        },
-                        "agent_state": {
-                            "has_content": bool(agent_state_data),
-                            "text_length": len(agent_text),
-                            "status": agent_status,
-                        },
-                        "match": db_text.strip() == agent_text.strip() if (db_text and agent_text) else False,
-                        "synced": bool(agent_state_data) and db_text.strip() == agent_text.strip(),
-                    })
-                else:
-                    comparison.append({
-                        "section_id": sid,
-                        "database": {"has_content": False},
-                    "agent_state": {
-                        "has_content": bool(agent_state_data),
-                        "status": agent_state_data.status.value if agent_state_data and hasattr(agent_state_data.status, 'value') else (str(agent_state_data.status) if agent_state_data else "not_in_state"),
-                    },
-                        "match": False,
-                        "synced": False,
-                    })
-        
-        # Check business_plan from business_plans table
-        business_plan_comparison = {
-            "database": {"has_content": False},
-            "agent_state": {"has_content": False},
-            "match": False,
-            "synced": False,
-        }
-        try:
-            bp_result = client.client.table("business_plans")\
-                .select("*")\
-                .eq("user_id", user_id)\
-                .eq("thread_id", thread_id)\
-                .eq("agent_id", agent_id)\
-                .maybe_single()\
-                .execute()
-            
-            db_business_plan = bp_result.data if bp_result.data else None
-            agent_business_plan = agent_state.get("business_plan")
-            
-            # Always create comparison, even if both are None
-            db_bp_content = db_business_plan.get("content") if db_business_plan else None
-            db_bp_markdown = db_business_plan.get("markdown_content") if db_business_plan else None
-            db_bp_text = db_bp_markdown or db_bp_content or ""
-            
-            agent_bp_text = agent_business_plan or ""
-            
-            # Normalize for comparison (strip whitespace)
-            db_bp_text_normalized = db_bp_text.strip() if db_bp_text else ""
-            agent_bp_text_normalized = agent_bp_text.strip() if agent_bp_text else ""
-            
-            business_plan_comparison = {
-                "database": {
-                    "has_content": bool(db_bp_text),
-                    "text_length": len(db_bp_text),
-                    "text_preview": db_bp_text[:500] if db_bp_text else None,
-                    "updated_at": db_business_plan.get("updated_at") if db_business_plan else None,
-                },
-                "agent_state": {
-                    "has_content": bool(agent_bp_text),
-                    "text_length": len(agent_bp_text),
-                    "text_preview": agent_bp_text[:500] if agent_bp_text else None,
-                },
-                "match": db_bp_text_normalized == agent_bp_text_normalized if (db_bp_text_normalized and agent_bp_text_normalized) else False,
-                "synced": bool(agent_bp_text) and db_bp_text_normalized == agent_bp_text_normalized,
-            }
-        except Exception as e:
-            logger.warning(f"Could not check business_plan: {e}")
-            import traceback
-            logger.debug(f"Business plan check error traceback: {traceback.format_exc()}")
-            # Keep default comparison with has_content: False
-        
-        # Summary
-        synced_count = sum(1 for c in comparison if c.get("synced", False))
-        total_count = len(comparison)
-        
-        result = {
-            "success": True,
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "summary": {
-                "total_sections": total_count,
-                "synced_sections": synced_count,
-                "unsynced_sections": total_count - synced_count,
-                "all_synced": synced_count == total_count and total_count > 0,
-            },
-            "comparison": comparison,
-        }
-        
-        # Always include business_plan comparison
-        result["business_plan"] = business_plan_comparison
-        if business_plan_comparison.get("synced"):
-            result["summary"]["business_plan_synced"] = True
-        else:
-            result["summary"]["business_plan_synced"] = False
-        
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error checking agent state: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error checking agent state: {str(e)}")
-
-
-@router.get("/get_agent_state/{agent_id}")
-async def get_agent_state(
-    agent_id: str,
-    user_id: int,
-    thread_id: str,
-):
-    """
-    Get the complete agent state including all section texts.
-    
-    This endpoint returns the full LangGraph agent state, including:
-    - All section states with their content
-    - Current section
-    - Messages
-    - Any other state data
-    
-    Args:
-        agent_id: Agent identifier (e.g., "fitness_buddy")
-        user_id: User identifier
-        thread_id: Thread/conversation identifier
-    
-    Returns:
-        Complete agent state with all section texts
-    """
-    logger.info(f"=== GET_AGENT_STATE: agent_id={agent_id}, thread_id={thread_id} ===")
-    
-    try:
-        # Get agent
-        agent: AgentGraph = get_agent(agent_id)
-        
-        # Get agent state
-        config = RunnableConfig(
-            configurable={
-                "thread_id": thread_id,
-                "user_id": user_id
-            }
-        )
-        
-        state_snapshot = await agent.aget_state(config)
-        if not state_snapshot or not state_snapshot.values:
-            return {
-                "success": False,
-                "message": "No agent state found for this thread",
-                "thread_id": thread_id,
-            }
-        
-        agent_state = state_snapshot.values
-        
-        # Extract section states with readable text
-        section_states = {}
-        if "section_states" in agent_state:
-            for section_id, section_data in agent_state["section_states"].items():
-                # section_data is a SectionState Pydantic model, not a dict
-                content = section_data.content if hasattr(section_data, 'content') else None
-                plain_text = None
-                
-                # Extract plain text from content
-                if content:
-                    plain_text = content.plain_text if hasattr(content, 'plain_text') else None
-                    if not plain_text and hasattr(content, 'content') and content.content:
-                        # Try to extract from Tiptap structure
-                        def extract_text(node):
-                            if isinstance(node, str):
-                                return node
-                            if hasattr(node, 'text'):
-                                return node.text
-                            if hasattr(node, 'content') and node.content:
-                                return "".join(extract_text(c) for c in node.content)
-                            if isinstance(node, dict):
-                                if "text" in node:
-                                    return node["text"]
-                                if "content" in node and isinstance(node["content"], list):
-                                    return "".join(extract_text(c) for c in node["content"])
-                            return ""
-                        if hasattr(content, 'content') and content.content:
-                            if hasattr(content.content, 'content'):
-                                plain_text = "".join(extract_text(c) for c in content.content.content)
-                            else:
-                                plain_text = extract_text(content.content)
-                
-                # section_data is a SectionState Pydantic model
-                status_value = section_data.status.value if hasattr(section_data.status, 'value') else str(section_data.status)
-                satisfaction_status = section_data.satisfaction_status if hasattr(section_data, 'satisfaction_status') else None
-                
-                section_states[section_id] = {
-                    "section_id": section_id,
-                    "status": status_value,
-                    "satisfaction_status": satisfaction_status,
-                    "plain_text": plain_text or "",
-                    "content_preview": str(content)[:500] if content else None,
-                    "has_content": bool(content),
-                }
-        
-        # Extract messages (last few for context)
-        messages = []
-        if "messages" in agent_state:
-            for msg in agent_state["messages"][-5:]:  # Last 5 messages
-                if hasattr(msg, "content"):
-                    content = msg.content
-                elif isinstance(msg, dict):
-                    content = msg.get("content", "")
-                else:
-                    content = str(msg)
-                
-                messages.append({
-                    "type": type(msg).__name__,
-                    "content": content[:200] if isinstance(content, str) else str(content)[:200],
-                })
-        
-        return {
-            "success": True,
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "current_section": str(agent_state.get("current_section", "unknown")),
-            "section_states": section_states,
-            "messages_count": len(agent_state.get("messages", [])),
-            "recent_messages": messages,
-            "state_keys": list(agent_state.keys()),
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting agent state: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error getting agent state: {str(e)}")
-
-    # Execute sync
-    try:
-        result = await sync_section_from_database(
-            user_id=user_id,
-            thread_id=thread_id,
-            section_id=section_id_str,
-            agent_graph=agent
-        )
-
-        # Log successful sync
-        logger.info(f"=== SYNC_SECTION_SUCCESS: agent_id={agent_id}, section_id={section_id} (string_id={section_id_str}) ===")
-        logger.info(f"SYNC_SECTION_SUCCESS: extracted_fields={result.get('extracted_fields', [])}")
-        logger.info(f"SYNC_SECTION_SUCCESS: content_length={result.get('content_length', 0)}")
-
-        return result
-
-    except ValueError as e:
-        logger.error(f"=== SYNC_SECTION_VALIDATION_ERROR: {str(e)} ===")
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        logger.error(f"=== SYNC_SECTION_ERROR: agent_id={agent_id}, section_id={section_id} ===")
-        logger.error(f"SYNC_SECTION_ERROR: {str(e)}")
-        logger.error(f"SYNC_SECTION_ERROR: user_id={user_id}")
-        logger.error(f"SYNC_SECTION_ERROR: thread_id={thread_id}")
-        raise HTTPException(status_code=500, detail=f"Sync failed: {str(e)}")
 
 
 # ---------------------------------------------------------------------------
@@ -1696,94 +1183,6 @@ async def health_check():
             health_status["langfuse"] = "disconnected"
 
     return health_status
-
-
-@router.post("/realtime/subscribe")
-async def subscribe_to_realtime(
-    request: Request,
-    user_id: int | None = None,
-    thread_id: str | None = None,
-    agent_id: str = "fitness_buddy",
-):
-    """
-    Manually subscribe to Realtime events for a specific thread.
-    
-    This endpoint is useful when:
-    - User refreshes the page and needs to re-establish subscription
-    - User opens BusinessPlanEditor and wants to ensure subscription is active
-    - Frontend wants to explicitly establish subscription before editing
-    
-    Args:
-        user_id: User identifier
-        thread_id: Thread/conversation identifier
-        agent_id: Agent identifier (default: "fitness_buddy")
-        request: FastAPI Request object (for accessing app.state)
-    
-    Returns:
-        Success status and subscription info
-    """
-    # Try to get parameters from request body if not provided as query params
-    if user_id is None or thread_id is None:
-        try:
-            body = await request.json()
-            user_id = user_id or body.get("user_id")
-            thread_id = thread_id or body.get("thread_id")
-            agent_id = body.get("agent_id", agent_id)
-        except:
-            pass
-    
-    # Validate required parameters
-    if not user_id or not thread_id:
-        raise HTTPException(
-            status_code=422,
-            detail="Missing required parameters: user_id and thread_id are required"
-        )
-    
-    if not settings.USE_SUPABASE_REALTIME:
-        return {
-            "success": False,
-            "message": "Realtime is disabled. Set USE_SUPABASE_REALTIME=true to enable."
-        }
-    
-    if not request or not hasattr(request.app.state, 'realtime_worker'):
-        return {
-            "success": False,
-            "message": "Realtime worker not initialized"
-        }
-    
-    try:
-        realtime_worker = request.app.state.realtime_worker
-        
-        # Check if already subscribed
-        if thread_id in realtime_worker.subscriptions:
-            logger.info(f"Already subscribed to thread {thread_id}")
-            return {
-                "success": True,
-                "message": "Already subscribed",
-                "thread_id": thread_id,
-                "subscription_count": realtime_worker.get_subscription_count()
-            }
-        
-        # Subscribe
-        await realtime_worker.subscribe_to_thread(
-            user_id=user_id,
-            thread_id=thread_id,
-            agent_id=agent_id
-        )
-        
-        logger.info(f"✅ Manual subscription established for thread {thread_id}")
-        return {
-            "success": True,
-            "message": "Subscription established",
-            "thread_id": thread_id,
-            "subscription_count": realtime_worker.get_subscription_count()
-        }
-    except Exception as e:
-        logger.error(f"❌ Failed to establish subscription: {e}", exc_info=True)
-        return {
-            "success": False,
-            "message": f"Failed to establish subscription: {str(e)}"
-        }
 
 
 @router.get("/business_plan/{agent_id}")

@@ -12,7 +12,6 @@ from langgraph.graph import MessagesState
 from pydantic import BaseModel, Field, field_validator
 
 from .enums import RouterDirective, SectionID, SectionStatus
-from .sections.base_prompt import SectionTemplate, ValidationRule
 
 
 class SectionContent(BaseModel):

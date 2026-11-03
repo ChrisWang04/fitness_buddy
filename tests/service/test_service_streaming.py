@@ -41,18 +41,16 @@ def test_create_ai_message_filters_and_passes_through(parts, expected):
         assert getattr(msg, key) == val
 
 
-def test_create_ai_message_missing_required_content_raises():
+def test_create_ai_message_missing_content_defaults_to_empty():
     """
-    AIMessage requires 'content'; if missing, _create_ai_message should
-    bubble up the TypeError from the constructor.
+    AIMessage requires 'content'. Streamed parts often arrive without it (a
+    tool-call-only chunk), so _create_ai_message fills in "" rather than raising.
     """
-    with pytest.raises(TypeError):
-        _create_ai_message({"tool_calls": []})
+    msg = _create_ai_message({"tool_calls": []})
+    assert msg.content == ""
+    assert msg.tool_calls == []
 
 
-def test_create_ai_message_empty_dict_raises():
-    """
-    Completely empty parts should also fail to construct an AIMessage.
-    """
-    with pytest.raises(TypeError):
-        _create_ai_message({})
+def test_create_ai_message_empty_dict_gives_empty_message():
+    """Completely empty parts produce an empty AIMessage, not an exception."""
+    assert _create_ai_message({}).content == ""

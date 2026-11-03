@@ -23,7 +23,7 @@ same exchange into a structured routing decision.
 
 import logging
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from core.llm import get_model
