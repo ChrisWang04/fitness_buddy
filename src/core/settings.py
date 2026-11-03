@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str | None = None
     POSTGRES_PORT: int | None = None
     POSTGRES_DB: str | None = None
+    # Schema the LangGraph checkpoint/store tables live in. Deliberately NOT
+    # "public": on Supabase, public is served by the REST API to anyone holding the
+    # anon key, and these tables hold every user's full conversation.
+    POSTGRES_SCHEMA: str = "langgraph"
+    # Supabase requires TLS; a local dev Postgres usually has none ("disable").
+    POSTGRES_SSLMODE: str = "require"
 
     # MongoDB Configuration
     MONGO_HOST: str | None = None

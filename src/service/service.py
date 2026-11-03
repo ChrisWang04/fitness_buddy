@@ -861,8 +861,13 @@ async def message_generator(
             # Section data
             try:
                 if "current_section" in final_state.values:
-                    current_section_enum = final_state.values["current_section"]
-                    current_section_id = current_section_enum.value  # Use the string value
+                    from agents.fitness_buddy.enums import SectionID
+
+                    # Read back from the checkpoint, so it may be a plain str rather
+                    # than the enum (the Postgres saver stores str-valued channels
+                    # inline as JSON).
+                    current_section_enum = SectionID(final_state.values["current_section"])
+                    current_section_id = current_section_enum.value
                     section_state = final_state.values.get("section_states", {}).get(current_section_id)
 
                     # fitness_buddy: resolve the section template from the agent's own

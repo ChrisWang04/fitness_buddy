@@ -43,6 +43,12 @@ async def initialize_node(state: FitnessBuddyState, config: RunnableConfig) -> d
     current_value = getattr(current, "value", current)
     if current_value not in {s.value for s in SectionID}:
         updates["current_section"] = section_order[0]
+    elif not isinstance(current, SectionID):
+        # Valid but a plain str: the Postgres checkpointer stores str-valued
+        # channels inline as JSON, and SectionID is a str subclass, so it comes back
+        # as "goals" rather than SectionID.GOALS (SQLite pickles the whole state and
+        # kept the enum). Restore the enum here, before any node calls .value on it.
+        updates["current_section"] = SectionID(current_value)
 
     if not state.get("router_directive"):
         updates["router_directive"] = RouterDirective.NEXT
