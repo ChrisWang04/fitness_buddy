@@ -69,6 +69,9 @@ When to advance (IMPORTANT — bias strongly toward advancing; do NOT over-ask):
 - Never re-ask something the user already answered or clearly skipped — advance instead.
   Never ask the same question twice. (Advancing past a skipped detail is fine; inventing
   the user's answer to it is not — see the CRITICAL rule above.)
+- If the assistant's latest reply asks NO question (it only acknowledges what the user gave),
+  set "next": that reply has closed the section, and "stay" would end the turn with nothing
+  for the user to answer.
 - Do NOT set "stay" merely because the assistant asked a follow-up or confirmation question;
   if the user has already provided this section's core info, advance regardless of any
   pending question."""

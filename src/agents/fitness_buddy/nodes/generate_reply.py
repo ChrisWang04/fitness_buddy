@@ -80,11 +80,22 @@ async def generate_reply_node(state: FitnessBuddyState, config: RunnableConfig) 
 
     section_state = section_states.get(current.value)
     if not section_state or not section_state.content:
-        messages.append(SystemMessage(content=(
+        instruction = (
             f"IMPORTANT: You are now in the {current.value} section — a NEW section "
             "with no content yet. Follow this section's prompt to open it. Do NOT "
             "reference or restate content from previous sections."
-        )))
+        )
+        history = state.get("messages", [])
+        if history and isinstance(history[-1], AIMessage):
+            # Loop-back opener: the reply just before this, in the same turn, already
+            # acknowledged the user's answer. Acknowledging it again reads as a
+            # duplicate ("Perfect, got it." / "Great, I've got all that noted!").
+            # Not applied on a fresh user turn, which still needs a response.
+            instruction += (
+                " The message right before this one already acknowledged their last "
+                "answer, so don't thank or acknowledge it again: open this section directly."
+            )
+        messages.append(SystemMessage(content=instruction))
 
     # Recent conversation, with any trailing assistant message(s) stripped so the
     # model input never ends on an AIMessage (the loop-back crash fix).

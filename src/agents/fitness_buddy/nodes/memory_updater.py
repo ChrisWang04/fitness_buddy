@@ -114,7 +114,9 @@ async def _summarize_section(section: SectionID, history: list, config: Runnable
         f"{_format_transcript(history)}\n\n"
         f"This section covers: {template.description}\n"
         f"Summarize what the USER has told us, in 1-3 concise plain-text sentences. "
-        f"Use only what the user actually said. If little was provided, note what's still missing."
+        f"Use only what the user actually said. Do not infer motivations, reasons or "
+        f"preferences they didn't state, and ignore anything the Coach assumed or suggested "
+        f"that the user didn't confirm. If little was provided, note what's still missing."
     )
     model = get_model(AnthropicModelName.HAIKU_45)
     # Tag as skip_stream so these summary tokens are NOT pushed to the user-facing SSE

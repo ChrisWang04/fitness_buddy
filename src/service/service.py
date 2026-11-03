@@ -547,6 +547,10 @@ async def message_generator(
         initial_message_count = 0
 
     sent_message_count = 0  # Track the number of messages sent to prevent duplicates
+    # Id of the AI message whose tokens we're currently streaming. When a section
+    # advances, one turn produces two replies (the acknowledgement, then the next
+    # section's opener); without a break they arrive glued together ("...got it!Now").
+    streaming_msg_id: str | None = None
 
     # Long-running, non-streaming nodes (e.g. the final-plan generation, which is
     # tagged skip_stream and can take 60-90s) emit no chunks while they run. Left
@@ -822,6 +826,9 @@ async def message_generator(
                     # Empty content in the context of OpenAI usually means
                     # that the model is asking for a tool to be invoked.
                     # So we only print non-empty content.
+                    if streaming_msg_id is not None and msg.id != streaming_msg_id:
+                        yield f"data: {json.dumps({'type': 'token', 'content': chr(10) * 2})}\n\n"
+                    streaming_msg_id = msg.id
                     yield f"data: {json.dumps({'type': 'token', 'content': convert_message_content_to_string(content)})}\n\n"
                     last_yield_at = time.monotonic()
     except Exception as e:
