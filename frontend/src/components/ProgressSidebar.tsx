@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
 
 interface Section {
   database_id: number;
@@ -32,7 +31,6 @@ export default function ProgressSidebar({
   userId,
   onEditBusinessPlan
 }: ProgressSidebarProps) {
-  const router = useRouter();
 
   // Get status for a section
   const getSectionStatus = (sectionId: string): 'pending' | 'in_progress' | 'completed' => {
@@ -192,11 +190,7 @@ export default function ProgressSidebar({
           }}>
             <button
               onClick={() => {
-                if (onEditBusinessPlan) {
-                  onEditBusinessPlan();
-                } else {
-                  router.push(`/final-output/edit?thread_id=${threadId}&user_id=${userId}`);
-                }
+                onEditBusinessPlan?.();
               }}
               style={{
                 width: '100%',
