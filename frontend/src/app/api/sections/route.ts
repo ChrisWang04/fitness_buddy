@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { backendAuthHeaders, getBackendUrl } from '@/lib/backend';
 
 // Proxy for the Section Viewer panel. Every action goes to OUR backend:
 //
@@ -12,23 +13,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const AGENT_ID = 'fitness_buddy';
 
-const getBackendApiUrl = () => {
-  const isLocal = process.env.NEXT_PUBLIC_API_ENV === 'local';
-  return (
-    process.env.NEXT_PUBLIC_API_URL ||
-    (isLocal
-      ? process.env.VALUE_CANVAS_API_URL_LOCAL
-      : process.env.VALUE_CANVAS_API_URL_PRODUCTION)
-  );
-};
-
-const backendHeaders = (): Record<string, string> => ({
-  'Content-Type': 'application/json',
-  ...(process.env.VALUE_CANVAS_API_TOKEN && {
-    Authorization: `Bearer ${process.env.VALUE_CANVAS_API_TOKEN}`,
-  }),
-});
-
 const fail = (message: string, status: number) =>
   NextResponse.json({ success: false, message }, { status });
 
@@ -37,13 +21,13 @@ async function callBackend(
   path: string,
   init: RequestInit
 ): Promise<{ ok: true; data: any } | { ok: false; response: NextResponse }> {
-  const apiUrl = getBackendApiUrl();
+  const apiUrl = getBackendUrl();
   if (!apiUrl) {
     return { ok: false, response: fail('Backend API URL not configured', 500) };
   }
   const response = await fetch(`${apiUrl}${path}`, {
     ...init,
-    headers: backendHeaders(),
+    headers: { 'Content-Type': 'application/json', ...backendAuthHeaders() },
     cache: 'no-store',
   });
   const data = await response.json().catch(() => ({}));

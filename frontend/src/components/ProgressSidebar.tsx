@@ -16,7 +16,7 @@ interface ProgressSidebarProps {
 }
 
 // Define all sections for fitness_buddy
-const FOUNDER_BUDDY_SECTIONS = [
+const SECTIONS = [
   { id: 'goals', name: 'Goals', displayName: 'Goals' },
   { id: 'profile', name: 'Profile', displayName: 'Profile' },
   { id: 'schedule', name: 'Schedule', displayName: 'Schedule' },
@@ -49,10 +49,10 @@ export default function ProgressSidebar({
     }
     
     // Check if sections before this one are completed
-    const currentIndex = FOUNDER_BUDDY_SECTIONS.findIndex(s => 
+    const currentIndex = SECTIONS.findIndex(s => 
       currentSectionName.includes(s.id) || currentSectionName.includes(s.name.toLowerCase())
     );
-    const sectionIndex = FOUNDER_BUDDY_SECTIONS.findIndex(s => s.id === sectionId);
+    const sectionIndex = SECTIONS.findIndex(s => s.id === sectionId);
     
     if (currentIndex > sectionIndex) {
       return 'completed';
@@ -101,7 +101,7 @@ export default function ProgressSidebar({
         }}>
           Progress
         </div>
-        {FOUNDER_BUDDY_SECTIONS.map((section, index) => {
+        {SECTIONS.map((section, index) => {
           const status = getSectionStatus(section.id);
           const isCurrent = currentSection && (
             currentSection.name.toLowerCase().includes(section.id) ||

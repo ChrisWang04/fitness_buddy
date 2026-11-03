@@ -1,3 +1,5 @@
+import { backendAuthHeaders, getBackendUrl } from '@/lib/backend';
+
 // Final-plan generation is the longest call in the app (60-90s). Without this,
 // the route runs on Vercel's DEFAULT function timeout (10s Hobby / 15s Pro) —
 // a hard wall-clock cap that no amount of SSE heartbeating can extend, so the
@@ -88,11 +90,7 @@ export async function POST(req: Request) {
     const isLocal = process.env.NEXT_PUBLIC_API_ENV === 'local';
     // Prefer the sensibly-named NEXT_PUBLIC_API_URL (points at the Fly backend);
     // fall back to the template's legacy var names if it isn't set.
-    const apiUrl =
-      process.env.NEXT_PUBLIC_API_URL ||
-      (isLocal
-        ? process.env.VALUE_CANVAS_API_URL_LOCAL
-        : process.env.VALUE_CANVAS_API_URL_PRODUCTION);
+    const apiUrl = getBackendUrl();
     
     // Check if API URL is configured
     if (!apiUrl) {
@@ -149,9 +147,7 @@ export async function POST(req: Request) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(process.env.VALUE_CANVAS_API_TOKEN && {
-          'Authorization': `Bearer ${process.env.VALUE_CANVAS_API_TOKEN}`
-        })
+        ...backendAuthHeaders(),
       },
       body: JSON.stringify(requestBody),
     });

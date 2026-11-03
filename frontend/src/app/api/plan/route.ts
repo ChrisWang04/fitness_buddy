@@ -1,3 +1,5 @@
+import { backendAuthHeaders, getBackendUrl } from '@/lib/backend';
+
 // Read-only proxy for a thread's persisted final plan.
 //
 // Why this exists: on Vercel Hobby the /api/chat function is hard-capped at 60s
@@ -20,12 +22,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const isLocal = process.env.NEXT_PUBLIC_API_ENV === 'local';
-  const apiUrl =
-    process.env.NEXT_PUBLIC_API_URL ||
-    (isLocal
-      ? process.env.VALUE_CANVAS_API_URL_LOCAL
-      : process.env.VALUE_CANVAS_API_URL_PRODUCTION);
+  const apiUrl = getBackendUrl();
 
   if (!apiUrl) {
     return Response.json(
@@ -42,9 +39,7 @@ export async function GET(request: Request) {
     const response = await fetch(target, {
       method: 'GET',
       headers: {
-        ...(process.env.VALUE_CANVAS_API_TOKEN && {
-          Authorization: `Bearer ${process.env.VALUE_CANVAS_API_TOKEN}`,
-        }),
+        ...backendAuthHeaders(),
       },
       cache: 'no-store',
     });
@@ -93,12 +88,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const isLocal = process.env.NEXT_PUBLIC_API_ENV === 'local';
-  const apiUrl =
-    process.env.NEXT_PUBLIC_API_URL ||
-    (isLocal
-      ? process.env.VALUE_CANVAS_API_URL_LOCAL
-      : process.env.VALUE_CANVAS_API_URL_PRODUCTION);
+  const apiUrl = getBackendUrl();
 
   if (!apiUrl) {
     return Response.json({ success: false, message: 'Backend API URL not configured' }, { status: 500 });
@@ -109,9 +99,7 @@ export async function POST(request: Request) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(process.env.VALUE_CANVAS_API_TOKEN && {
-          Authorization: `Bearer ${process.env.VALUE_CANVAS_API_TOKEN}`,
-        }),
+        ...backendAuthHeaders(),
       },
       body: JSON.stringify({ user_id: Number(user_id), thread_id, markdown }),
       cache: 'no-store',
