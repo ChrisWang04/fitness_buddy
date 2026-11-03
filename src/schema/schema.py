@@ -238,6 +238,24 @@ class SaveBusinessPlanInput(BaseModel):
     )
 
 
+class SaveSectionInput(BaseModel):
+    """Input for saving user-edited content for one section."""
+
+    user_id: int = Field(
+        description="User identifier.",
+        examples=[1, 123],
+    )
+    thread_id: str = Field(
+        description="Thread/conversation identifier.",
+        min_length=1,
+        examples=["847c6285-8fc9-4560-a83f-4e6285809254"],
+    )
+    text: str = Field(
+        description="The section content, as plain text.",
+        min_length=1,
+    )
+
+
 class RefineSectionInput(BaseModel):
     """Input for refining a section with AI."""
 

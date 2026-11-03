@@ -43,6 +43,7 @@ from schema import (
     InvokeResponse,
     RefineSectionInput,
     SaveBusinessPlanInput,
+    SaveSectionInput,
     ServiceMetadata,
     StreamInput,
     UserInput,
@@ -1015,129 +1016,6 @@ def history(input: ChatHistoryInput) -> ChatHistory:
         raise HTTPException(status_code=500, detail="Unexpected error")
 
 
-@router.get("/section_states/{agent_id}/{section_id}")
-async def notify_section_update(
-    agent_id: str,
-    section_id: int,
-    user_id: int,
-    thread_id: str | None = None,
-):
-    """
-    Notify agent that a section has been edited and trigger a minimal sync run.
-
-    This endpoint always:
-    - Triggers a minimal Agent run to reload latest content for the section
-    - Returns an AI prompt (single message) and the latest section status/draft
-
-    Args:
-        agent_id: Agent identifier (e.g., "fitness_buddy")
-        section_id: Section ID integer from database (e.g., 48 for pain, 46 for icp)
-        user_id: User identifier
-        thread_id: Thread/conversation identifier (required)
-    """
-    # Log section update request
-    logger.info(f"=== SECTION_UPDATE_REQUEST: agent_id={agent_id}, section_id={section_id} ===")
-    logger.info(f"SECTION_UPDATE_REQUEST: user_id={user_id}")
-    logger.info(f"SECTION_UPDATE_REQUEST: thread_id={thread_id}")
-
-    # Convert section_id integer to string identifier for internal use
-    section_id_str = get_section_string_id(section_id)
-    if not section_id_str:
-        raise HTTPException(status_code=422, detail=f"Invalid section_id: {section_id}")
-
-    # Require thread_id to ensure updates are scoped to the correct document/thread
-    if not thread_id:
-        raise HTTPException(status_code=422, detail="Missing required parameter: thread_id")
-    
-    # Validate the section against fitness_buddy's own section registry.
-    if agent_id != "fitness_buddy":
-        raise ValueError(f"Unknown agent: {agent_id}")
-
-    from agents.fitness_buddy.enums import SectionID
-
-    valid_section_ids = {s.value for s in SectionID}
-    if section_id_str not in valid_section_ids:
-        raise HTTPException(status_code=422, detail=f"Unknown section_id: {section_id}")
-
-    # Trigger a minimal graph run to refresh context
-    agent: AgentGraph = get_agent(agent_id)
-    notify_msg = (
-        f"I just updated section '{section_id_str}' in the UI. "
-        f"Please reload the latest content from the database for this section, "
-        f"then ask me whether to continue to the next step or refine this section."
-    )
-    user_input = UserInput(message=notify_msg, user_id=user_id, thread_id=thread_id)
-    kwargs, run_id = await _handle_input(user_input, agent, agent_id)
-
-    # Execute once; ignore content and return minimal success
-    try:
-        await agent.ainvoke(**kwargs, stream_mode=["updates", "values"])  # type: ignore
-
-        # Log successful section update
-        logger.info(f"=== SECTION_UPDATE_SUCCESS: agent_id={agent_id}, section_id={section_id} (string_id={section_id_str}) ===")
-        logger.info(f"SECTION_UPDATE_SUCCESS: user_id={user_id}")
-        logger.info(f"SECTION_UPDATE_SUCCESS: thread_id={thread_id}")
-
-    except Exception as e:
-        logger.error(f"=== SECTION_UPDATE_ERROR: agent_id={agent_id}, section_id={section_id} ===")
-        logger.error(f"SECTION_UPDATE_ERROR: {str(e)}")
-        logger.error(f"SECTION_UPDATE_ERROR: user_id={user_id}")
-        logger.error(f"SECTION_UPDATE_ERROR: thread_id={thread_id}")
-        raise HTTPException(status_code=500, detail="Agent sync failed")
-
-    return {"success": True}
-
-
-@router.post("/sync_section/{agent_id}/{section_id}")
-async def sync_section(
-    agent_id: str,
-    section_id: int,
-    user_id: int,
-    thread_id: str,
-):
-    """
-    Sync LangGraph state with manually edited section content from database.
-
-    This endpoint:
-    1. Fetches the latest section content from # DentApp (removed) API (Tiptap format)
-    2. Converts Tiptap to plain text
-    3. Uses LLM to extract structured data from the edited text
-    4. Updates LangGraph state (canvas_data + section_states)
-    5. Persists changes via checkpoint
-
-    This is designed for when users manually edit section content in the frontend
-    and we need to sync the structured state with their changes.
-
-    Args:
-        agent_id: Agent identifier (e.g., "fitness_buddy")
-        section_id: Section ID integer from database (e.g., 48 for pain, 46 for icp)
-        user_id: User identifier
-        thread_id: Thread/conversation identifier
-
-    Returns:
-        Sync result with success status and details
-    """
-    # Log sync request
-    logger.info(f"=== SYNC_SECTION_REQUEST: agent_id={agent_id}, section_id={section_id} ===")
-    logger.info(f"SYNC_SECTION_REQUEST: user_id={user_id}")
-    logger.info(f"SYNC_SECTION_REQUEST: thread_id={thread_id}")
-
-    # Convert section_id integer to string identifier for internal use
-    section_id_str = get_section_string_id(section_id)
-    if not section_id_str:
-        raise HTTPException(status_code=422, detail=f"Invalid section_id: {section_id}")
-
-    # Validate required parameters
-    if not thread_id:
-        raise HTTPException(status_code=422, detail="Missing required parameter: thread_id")
-
-    # Sync is not supported for fitness_buddy agent
-    raise HTTPException(
-        status_code=422,
-        detail=f"Sync not supported for agent: {agent_id}. This feature is not available for fitness_buddy."
-    )
-
-
 @router.get("/check_agent_state/{agent_id}")
 async def check_agent_state(
     agent_id: str,
@@ -1603,88 +1481,192 @@ async def get_agent_state(
         raise HTTPException(status_code=500, detail=f"Sync failed: {str(e)}")
 
 
-@router.post("/refine_section/{agent_id}/{section_id}")
-async def refine_section(
-    agent_id: str,
-    section_id: int,
-    request: RefineSectionInput,
-):
-    """
-    Refine section content using AI based on user's instruction.
+# ---------------------------------------------------------------------------
+# Section Viewer: read, AI-refine and save the per-section summaries.
+#
+# Everything goes through the backend's service-role Supabase client. RLS blocks
+# the anon key on section_states (an anon SELECT returns 0 rows), so the browser
+# cannot read or write these rows itself — which is why the panel used to show
+# "Failed to load content" for sections that did have content.
+# ---------------------------------------------------------------------------
 
-    This endpoint:
-    1. Fetches current LangGraph state to get canvas_data
-    2. Gets rendered section prompt with all dependencies
-    3. Fetches current section content from # DentApp (removed) API
-    4. Constructs refinement prompt with clear structure
-    5. Calls OpenAI LLM to generate refined content
-    6. Returns refined content (does NOT save to database)
+_REFINE_PROMPT = """You are editing one section of a FitnessBuddy intake summary: a short record of
+what the USER told their coach.
 
-    Frontend workflow:
-    1. User clicks "Refine" button
-    2. Frontend calls this endpoint
-    3. Refined content is displayed for user review
-    4. If user accepts, frontend saves to # DentApp (removed) API and calls /sync_section
+Rewrite it following this instruction: {instruction}
 
-    Args:
-        agent_id: Agent identifier (e.g., "fitness_buddy") - path parameter
-        section_id: Section ID integer from database (e.g., 48 for pain, 46 for icp) - path parameter
-        request: Request body containing user_id, thread_id, and refinement_prompt
+Rules:
+- Keep every fact exactly as given. Do NOT add, infer or invent anything the summary
+  does not already say.
+- Never drop a constraint (injuries, dietary restrictions, schedule or equipment limits),
+  even when asked to make it shorter.
+- Plain text only. No markdown, no preamble: return just the rewritten summary.
 
-    Returns:
-        Refinement result with refined content in both plain text and Tiptap format
-    """
-    # Extract parameters from request body
-    user_id = request.user_id
-    thread_id = request.thread_id
-    refinement_prompt = request.refinement_prompt
+Section: {section}
+Current summary:
+{text}"""
 
-    # Log refine request
-    logger.info(f"=== REFINE_SECTION_REQUEST: agent_id={agent_id}, section_id={section_id} ===")
-    logger.info(f"REFINE_SECTION_REQUEST: user_id={user_id}")
-    logger.info(f"REFINE_SECTION_REQUEST: thread_id={thread_id}")
-    logger.info(f"REFINE_SECTION_REQUEST: refinement_prompt={refinement_prompt[:100]}...")
 
-    # Convert section_id integer to string identifier for internal use
-    section_id_str = get_section_string_id(section_id)
-    if not section_id_str:
-        raise HTTPException(status_code=422, detail=f"Invalid section_id: {section_id}")
-
-    # Validate refinement_prompt is not just whitespace
-    if not refinement_prompt.strip():
-        raise HTTPException(status_code=422, detail="refinement_prompt cannot be empty or whitespace only")
-
-    # Refine is not supported for fitness_buddy agent
-    raise HTTPException(
-        status_code=422,
-        detail=f"Refine not supported for agent: {agent_id}. This feature is not available for fitness_buddy."
-    )
-
-    # Execute refinement
-    try:
-        result = await refine_section_content(
-            user_id=user_id,
-            thread_id=thread_id,
-            section_id=section_id_str,
-            refinement_prompt=refinement_prompt,
-            agent_graph=agent
+def _require_fitness_buddy(agent_id: str) -> None:
+    if agent_id != "fitness_buddy":
+        raise HTTPException(
+            status_code=422, detail=f"Sections are only supported for 'fitness_buddy', not {agent_id!r}"
         )
 
-        # Log successful refinement
-        logger.info(f"=== REFINE_SECTION_SUCCESS: agent_id={agent_id}, section_id={section_id} (string_id={section_id_str}) ===")
-        logger.info(f"REFINE_SECTION_SUCCESS: refined_content_length={len(result.get('refined_content', {}).get('plain_text', ''))}")
 
-        return result
+def _section_id_or_422(section_id: str):
+    from agents.fitness_buddy.enums import SectionID
 
-    except ValueError as e:
-        logger.error(f"=== REFINE_SECTION_VALIDATION_ERROR: {str(e)} ===")
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        logger.error(f"=== REFINE_SECTION_ERROR: agent_id={agent_id}, section_id={section_id} ===")
-        logger.error(f"REFINE_SECTION_ERROR: {str(e)}")
-        logger.error(f"REFINE_SECTION_ERROR: user_id={user_id}")
-        logger.error(f"REFINE_SECTION_ERROR: thread_id={thread_id}")
-        raise HTTPException(status_code=500, detail=f"Refine failed: {str(e)}")
+    try:
+        return SectionID(section_id)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Unknown section: {section_id!r}")
+
+
+def _row_text(row: dict | None) -> str:
+    """Plain text of a section_states row. Older rows only carry it inside content."""
+    if not row:
+        return ""
+    text = row.get("plain_text") or ""
+    if not text and isinstance(row.get("content"), dict):
+        text = row["content"].get("text") or ""
+    return text.strip()
+
+
+async def _section_rows(user_id: int, thread_id: str) -> dict[str, dict]:
+    from integrations.supabase.supabase_client import SupabaseClient
+
+    rows = await asyncio.to_thread(SupabaseClient().get_section_states, user_id, thread_id)
+    return {r["section_id"]: r for r in rows}
+
+
+@router.get("/sections/{agent_id}")
+async def list_sections(agent_id: str, user_id: int, thread_id: str) -> dict:
+    """Every section of the conversation, in order, with its status."""
+    _require_fitness_buddy(agent_id)
+    from agents.fitness_buddy.enums import SectionID
+    from agents.fitness_buddy.prompts import get_section_template
+
+    rows = await _section_rows(user_id, thread_id)
+    sections = []
+    for sid in SectionID:
+        row = rows.get(sid.value) or {}
+        sections.append({
+            "section_id": sid.value,
+            "name": get_section_template(sid).name,
+            "section_name": get_section_template(sid).name,
+            "status": row.get("status", "pending"),
+            "is_completed": row.get("status") == "done",
+            "has_content": bool(_row_text(row)),
+            "updated_at": row.get("updated_at"),
+        })
+    return {"success": True, "sections": sections}
+
+
+@router.get("/sections/{agent_id}/{section_id}")
+async def get_section(agent_id: str, section_id: str, user_id: int, thread_id: str) -> dict:
+    """One section's saved content, or section=None if nothing is saved for it yet."""
+    _require_fitness_buddy(agent_id)
+    sid = _section_id_or_422(section_id)
+    row = (await _section_rows(user_id, thread_id)).get(sid.value)
+    text = _row_text(row)
+    if not text:
+        return {"success": True, "section": None}
+    return {"success": True, "section": {
+        "section_id": sid.value,
+        "text": text,
+        "status": row.get("status"),
+        "is_completed": row.get("status") == "done",
+        "updated_at": row.get("updated_at"),
+    }}
+
+
+@router.post("/sections/{agent_id}/{section_id}/refine")
+async def refine_section(agent_id: str, section_id: str, request: RefineSectionInput) -> dict:
+    """Suggest a rewrite of one section. Returns the suggestion only; nothing is saved."""
+    _require_fitness_buddy(agent_id)
+    sid = _section_id_or_422(section_id)
+    if not request.refinement_prompt.strip():
+        raise HTTPException(status_code=422, detail="refinement_prompt cannot be empty")
+
+    text = _row_text((await _section_rows(request.user_id, request.thread_id)).get(sid.value))
+    if not text:
+        raise HTTPException(status_code=422, detail="This section has no saved content to refine yet.")
+
+    from agents.fitness_buddy.prompts import get_section_template
+    from core.llm import get_model
+    from core.models import AnthropicModelName
+
+    prompt = _REFINE_PROMPT.format(
+        instruction=request.refinement_prompt.strip(),
+        section=get_section_template(sid).name,
+        text=text,
+    )
+    resp = await get_model(AnthropicModelName.HAIKU_45).ainvoke([HumanMessage(content=prompt)])
+    refined = convert_message_content_to_string(resp.content).strip()
+    if not refined:
+        raise HTTPException(status_code=502, detail="The model returned an empty rewrite.")
+    return {"success": True, "refined_content": {"plain_text": refined}}
+
+
+@router.put("/sections/{agent_id}/{section_id}")
+async def save_section(agent_id: str, section_id: str, request: SaveSectionInput) -> dict:
+    """Save edited content for one section.
+
+    Writes to the conversation's checkpointed state as well as the Supabase row.
+    The final plan is built from the checkpointed section_states, so saving only
+    the row would change what the Section Viewer shows without changing what the
+    plan is generated from.
+    """
+    _require_fitness_buddy(agent_id)
+    sid = _section_id_or_422(section_id)
+    text = request.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="text cannot be empty")
+
+    from agents.fitness_buddy.models import SectionContent, SectionState
+    from integrations.supabase.supabase_client import SupabaseClient
+
+    agent: AgentGraph = get_agent(agent_id)
+    config = RunnableConfig(configurable={"thread_id": request.thread_id, "user_id": request.user_id})
+    snapshot = await agent.aget_state(config=config)
+    states = dict((snapshot.values or {}).get("section_states") or {})
+
+    row = (await _section_rows(request.user_id, request.thread_id)).get(sid.value) or {}
+    status_value = row.get("status") or "in_progress"
+    graph_synced = False
+
+    if states:
+        cur = states.get(sid.value)
+        if isinstance(cur, dict):
+            cur = SectionState.model_validate(cur)
+        cur = cur.model_copy(deep=True) if cur else SectionState(section_id=sid)
+        cur.content = SectionContent(content={"text": text}, plain_text=text)
+        states[sid.value] = cur
+        # as_node="implementation": that node's only edge is to END, so recording the
+        # write as coming from it leaves the thread with no pending work. Attributing
+        # it to a node with conditional edges (e.g. router) could leave a pending
+        # step that the next message would resume into.
+        await agent.aupdate_state(config, {"section_states": states}, as_node="implementation")
+        graph_synced = True
+        status_value = getattr(cur.status, "value", cur.status)
+
+    result = await asyncio.to_thread(
+        SupabaseClient().save_section_state,
+        user_id=request.user_id,
+        thread_id=request.thread_id,
+        section_id=sid.value,
+        content={"text": text},
+        plain_text=text,
+        status=status_value,
+        satisfaction_status=row.get("satisfaction_status"),
+        agent_id=agent_id,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=f"Failed to save section: {result.get('error')}")
+
+    logger.info(f"SAVE_SECTION: {sid.value} thread={request.thread_id[:8]} graph_synced={graph_synced}")
+    return {"success": True, "graph_synced": graph_synced}
 
 
 @app.get("/health")

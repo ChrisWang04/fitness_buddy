@@ -33,23 +33,6 @@ interface SectionDisplayPanelProps {
 }
 
 const SECTION_DISPLAY_NAMES: Record<number | string, string> = {
-  // Value Canvas sections
-  45: 'Initial Interview',
-  46: 'Ideal Customer Persona (ICP)',
-  47: 'ICP Stress Test',
-  48: 'The Pain',
-  49: 'The Deep Fear',
-  50: 'The Payoffs',
-  51: 'Pain-Payoff Symmetry',
-  52: 'Signature Method',
-  53: 'The Mistakes',
-  54: 'The Prize',
-  // Concept Pitch sections
-  9001: 'Summary Confirmation',
-  9002: 'Pitch Generation',
-  9003: 'Pitch Selection',
-  9004: 'Refinement',
-  // FitnessBuddy sections
   'goals': 'Goals',
   'profile': 'Profile',
   'schedule': 'Schedule',
@@ -281,12 +264,14 @@ export default function SectionDisplayPanel({ userId, selectedAgent, currentSect
     if (!refinedContent || !selectedSectionId || !threadId) return;
 
     try {
-      // 1. Update database
+      // One call saves both the database row and the conversation's own state
+      // (which the plan is built from), so there's no separate sync step.
       const updateResponse = await fetch('/api/sections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: userId,
+          threadId: threadId,
           action: 'update-section-content',
           sectionId: selectedSectionId,
           content: refinedContent
@@ -294,26 +279,11 @@ export default function SectionDisplayPanel({ userId, selectedAgent, currentSect
       });
 
       if (!updateResponse.ok) {
-        throw new Error('Failed to update section in database');
+        const data = await updateResponse.json().catch(() => ({}));
+        throw new Error(data?.message || 'Failed to save section');
       }
 
-      // 2. Sync LangGraph state
-      const syncResponse = await fetch('/api/sections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: userId,
-          threadId: threadId,
-          action: 'sync-section',
-          sectionId: selectedSectionId
-        })
-      });
-
-      if (!syncResponse.ok) {
-        throw new Error('Failed to sync LangGraph state');
-      }
-
-      // 3. Refresh displayed content
+      // Refresh displayed content
       await fetchSectionContent(selectedSectionId);
       setShowRefineModal(false);
       setRefinedContent(null);
