@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Optional
 from urllib.parse import quote
 
@@ -41,7 +42,7 @@ class PostgresConnectionManager:
             f"postgresql://{settings.POSTGRES_USER}:"
             f"{encoded_password}@"
             f"{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/"
-            f"{settings.POSTGRES_DB}?sslmode=require"
+            f"{settings.POSTGRES_DB}?sslmode={settings.POSTGRES_SSLMODE}"
         )
     
     async def setup(self):
@@ -56,9 +57,17 @@ class PostgresConnectionManager:
         logger.info("Initializing PostgreSQL connection pool...")
 
         # Connection pool configuration
+        schema = _schema_name()
         connection_kwargs = {
             "autocommit": True,
             "row_factory": dict_row,
+            # Supabase's connection pooler (Supavisor) in transaction mode can hand
+            # each statement to a different backend, which breaks server-side
+            # prepared statements. Disabling them is harmless on a direct or
+            # session-mode connection, so it's safe whichever endpoint is used.
+            "prepare_threshold": None,
+            # Unqualified table names (all of LangGraph's) resolve to our schema only.
+            "options": f"-c search_path={schema}",
             # Add connection health check parameters
             "keepalives": 1,
             "keepalives_idle": 30,
@@ -90,6 +99,8 @@ class PostgresConnectionManager:
         # Set up database tables
         # Note: Skip setup if tables already exist and user lacks CREATE permission
         try:
+            async with self.pool.connection() as conn:
+                await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             await self.saver.setup()
             await self.store.setup()
             logger.info("Database tables setup completed")
@@ -101,9 +112,9 @@ class PostgresConnectionManager:
                     async with conn.cursor() as cur:
                         await cur.execute("""
                             SELECT COUNT(*) as count FROM information_schema.tables
-                            WHERE table_schema = 'public'
+                            WHERE table_schema = %s
                             AND table_name IN ('checkpoints', 'checkpoint_migrations', 'checkpoint_writes', 'checkpoint_blobs', 'store', 'store_migrations')
-                        """)
+                        """, (schema,))
                         result = await cur.fetchone()
                         count = result['count']
                         if count >= 6:
@@ -136,6 +147,14 @@ class PostgresConnectionManager:
         if self.store is None:
             raise RuntimeError("Connection pool not initialized. Call setup() first.")
         return self.store
+
+
+def _schema_name() -> str:
+    """The configured schema, validated: it's interpolated into DDL and search_path."""
+    schema = settings.POSTGRES_SCHEMA
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema or ""):
+        raise ValueError(f"POSTGRES_SCHEMA must be a lowercase SQL identifier, got {schema!r}")
+    return schema
 
 
 # Keep original functions for backward compatibility

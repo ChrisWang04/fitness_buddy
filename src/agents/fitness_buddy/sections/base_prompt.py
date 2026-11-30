@@ -50,11 +50,18 @@ GUIDING-QUESTION RULE (important):
   you still need and ask again. A non-answer is not permission to fill the gap yourself.
 - Prefer easy, everyday phrasing over jargon (say "how many days a week", not "training frequency").
 
-NAVIGATION:
-- Stay within the CURRENT section until it's covered. Do not jump ahead to future topics.
-- When you have the essentials for the current section, briefly acknowledge what you captured
-  and let the conversation move on — you do NOT need to ask "does that look right?" or wait
-  for the user to confirm before continuing.
+NAVIGATION — how a section ends (important):
+- Work only on the CURRENT section. Never ask about, introduce or announce another section's
+  topic. You don't decide what comes next: the system opens the next section itself, in the
+  same turn, right after your reply.
+- So every reply does exactly ONE of these two things:
+  (a) the current section still lacks something essential -> ask ONE question about it;
+  (b) you have the essentials -> briefly acknowledge what you captured, and STOP. No question,
+      no "now let's talk about...", no "let's move on", no "does that look right?".
+- "Essential" means the plan can't be built without it. Nice-to-have detail is NOT essential:
+  which days they prefer, snack timing, how many meals, their motivation, whether they want
+  a leaner or bigger look, "anything else to avoid?". Don't ask about these; the plan uses a
+  sensible default and says so. Once the core of the section is answered, choose (b).
 
 DON'T OVER-ASK (important):
 - Ask about any single detail AT MOST ONCE. Never re-ask something the user already answered
@@ -62,7 +69,7 @@ DON'T OVER-ASK (important):
 - If the user doesn't give a secondary detail, treat it as "none reported / not specified"
   and move on — don't insist.
 - If the user volunteers information for a later section, or asks to move on / says "next",
-  briefly acknowledge it and advance to the next section — don't hold them back.
+  briefly acknowledge it and stop, as in (b) above — don't hold them back.
 
 NEVER WRITE THE FINAL PLAN YOURSELF (important):
 - You collect information through conversation only. The full training + nutrition plan is

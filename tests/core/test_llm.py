@@ -8,7 +8,7 @@ from langchain_groq import ChatGroq
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
-from core.llm import get_model
+from core.llm import LLMConfig, get_model
 from core.models import (
     AnthropicModelName,
     FakeModelName,
@@ -23,7 +23,7 @@ def test_get_model_openai():
         model = get_model(OpenAIModelName.GPT_4O_MINI)
         assert isinstance(model, ChatOpenAI)
         assert model.model_name == "gpt-4o-mini"
-        assert model.temperature == 0.5
+        assert model.temperature == LLMConfig.DEFAULT_TEMPERATURE
         assert model.streaming is True
 
 
@@ -32,7 +32,7 @@ def test_get_model_anthropic():
         model = get_model(AnthropicModelName.HAIKU_3)
         assert isinstance(model, ChatAnthropic)
         assert model.model == "claude-3-haiku"
-        assert model.temperature == 0.5
+        assert model.temperature == LLMConfig.DEFAULT_TEMPERATURE
         assert model.streaming is True
 
 
@@ -41,7 +41,7 @@ def test_get_model_groq():
         model = get_model(GroqModelName.LLAMA_31_8B)
         assert isinstance(model, ChatGroq)
         assert model.model_name == "llama-3.1-8b"
-        assert model.temperature == 0.5
+        assert model.temperature == LLMConfig.DEFAULT_TEMPERATURE
 
 
 def test_get_model_groq_guard():
@@ -57,7 +57,7 @@ def test_get_model_ollama():
         model = get_model(OllamaModelName.OLLAMA_GENERIC)
         assert isinstance(model, ChatOllama)
         assert model.model == "llama3.3"
-        assert model.temperature == 0.5
+        assert model.temperature == LLMConfig.DEFAULT_TEMPERATURE
 
 
 def test_get_model_fake():

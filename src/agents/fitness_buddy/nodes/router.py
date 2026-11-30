@@ -37,6 +37,12 @@ async def router_node(state: FitnessBuddyState, config: RunnableConfig) -> dict:
     updates: dict = {}
     section_states = state.get("section_states", {})
     current = state.get("current_section", list(SectionID)[0])
+    if not isinstance(current, SectionID):
+        # A checkpoint can hand this back as a plain str (see initialize_node).
+        try:
+            current = SectionID(current)
+        except ValueError:
+            current = list(SectionID)[0]
     directive = _directive_value(state.get("router_directive"))
 
     # 1. Resolve the target section from the directive.

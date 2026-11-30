@@ -10,6 +10,7 @@ from schema.schema import (
     InvokeResponse,
     RefineSectionInput,
     SaveBusinessPlanInput,
+    SaveSectionInput,
     ServiceMetadata,
     StreamInput,
     UserInput,
@@ -30,4 +31,5 @@ __all__ = [
     "EndpointInfo",
     "RefineSectionInput",
     "SaveBusinessPlanInput",
+    "SaveSectionInput",
 ]

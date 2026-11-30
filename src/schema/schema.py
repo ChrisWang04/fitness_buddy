@@ -215,7 +215,10 @@ class InvokeResponse(BaseModel):
         description="Thread ID to persist and continue a multi-turn conversation.",
         examples=["847c6285-8fc9-4560-a83f-4e6285809254"],
     )
-    user_id: int = Field(
+    # Optional, matching UserInput.user_id: it was a required int here, so any
+    # /invoke call that omitted user_id failed response validation with a 500.
+    user_id: int | None = Field(
+        default=None,
         description="User ID to persist and continue a conversation across multiple threads.",
         examples=[1, 123],
     )
@@ -235,6 +238,24 @@ class SaveBusinessPlanInput(BaseModel):
     )
     markdown: str = Field(
         description="The full edited plan markdown to persist.",
+    )
+
+
+class SaveSectionInput(BaseModel):
+    """Input for saving user-edited content for one section."""
+
+    user_id: int = Field(
+        description="User identifier.",
+        examples=[1, 123],
+    )
+    thread_id: str = Field(
+        description="Thread/conversation identifier.",
+        min_length=1,
+        examples=["847c6285-8fc9-4560-a83f-4e6285809254"],
+    )
+    text: str = Field(
+        description="The section content, as plain text.",
+        min_length=1,
     )
 
 

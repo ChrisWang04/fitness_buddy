@@ -1,3 +1,6 @@
+-- Initial schema. Previously kept as three near-identical variants (_schema, _safe,
+-- _ultra_safe) whose table definitions were byte-identical; this is the fully
+-- re-runnable one. agent_id defaults below are corrected by migration 002.
 -- ============================================================================
 -- ULTRA SAFE MIGRATION FOR TEAM SUPABASE PROJECT
 -- This version avoids ALL potentially destructive operations

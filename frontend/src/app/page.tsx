@@ -6,7 +6,6 @@ import ChatArea from '@/components/ChatArea';
 import ProgressSidebar from '@/components/ProgressSidebar';
 import ConversationHistory from '@/components/ConversationHistory';
 import SectionDisplayPanel from '@/components/SectionDisplayPanel';
-import BusinessPlanEditor from '@/components/BusinessPlanEditor';
 import { ConversationRecord, Message } from '@/utils/conversationStorage';
 
 interface Section {
@@ -23,7 +22,6 @@ export default function Chat() {
   const [currentSection, setCurrentSection] = useState<Section | null>(null);
   const [loadedMessages, setLoadedMessages] = useState<Message[]>([]);
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(false);
-  const [isBusinessPlanEditorOpen, setIsBusinessPlanEditorOpen] = useState<boolean>(false);
   // Bumped when the sidebar's "Edit Full Final Output" is pressed. ChatArea watches
   // this and flips the plan CARD itself into edit mode, in place — the old side
   // panel is no longer how the final plan is edited.
@@ -215,14 +213,7 @@ export default function Chat() {
         currentSection={currentSection}
         threadId={threadId}
       />
-      
-      {/* Final Output Editor - Fixed right panel */}
-      <BusinessPlanEditor
-        threadId={threadId}
-        userId={userId}
-        isOpen={isBusinessPlanEditorOpen}
-        onClose={() => setIsBusinessPlanEditorOpen(false)}
-      />
+
 
       <style jsx>{`
         @keyframes fadeIn {

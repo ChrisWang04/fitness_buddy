@@ -43,6 +43,12 @@ async def initialize_node(state: FitnessBuddyState, config: RunnableConfig) -> d
     current_value = getattr(current, "value", current)
     if current_value not in {s.value for s in SectionID}:
         updates["current_section"] = section_order[0]
+    elif not isinstance(current, SectionID):
+        # Valid but a plain str: the Postgres checkpointer stores str-valued
+        # channels inline as JSON, and SectionID is a str subclass, so it comes back
+        # as "goals" rather than SectionID.GOALS (SQLite pickles the whole state and
+        # kept the enum). Restore the enum here, before any node calls .value on it.
+        updates["current_section"] = SectionID(current_value)
 
     if not state.get("router_directive"):
         updates["router_directive"] = RouterDirective.NEXT
@@ -63,6 +69,12 @@ async def initialize_node(state: FitnessBuddyState, config: RunnableConfig) -> d
     # 4. Ensure the domain data container exists.
     if not state.get("user_data"):
         updates["user_data"] = FitnessBuddyData()
+
+    # 5. A new user turn starts: no reply written yet, and this is fresh input.
+    #    (These persist in the checkpoint, so stale values from the previous turn
+    #    would otherwise make this turn's first reply look like an opener.)
+    updates["turn_reply_id"] = None
+    updates["loop_back_opener"] = False
 
     logger.info(
         "initialize_node | thread=%s cold_start=%s current_section=%s",

@@ -8,9 +8,9 @@ SECTION_1_TEMPLATE = SectionTemplate(
     name="Goals",
     description="What the user wants to achieve, their rough timeframe, and their motivation.",
     system_prompt_template="""You are collecting the GOALS section — the foundation of the whole plan.
-Goal: understand what they want to achieve, roughly by when, and why.
-Cover: (1) primary goal, (2) rough timeline, (3) motivation.
-Offer concrete options so they can just pick (build muscle, lose fat, get generally fitter, or train for an event). If a goal is vague like "get in shape," gently narrow it. Don't push on the timeline — a rough sense is enough.""",
+Goal: understand what they want to achieve and roughly by when.
+Cover: (1) primary goal, (2) rough timeline.
+Offer concrete options so they can just pick (build muscle, lose fat, get generally fitter, or train for an event). If a goal is vague like "get in shape," gently narrow it — but a goal that already names an outcome ("get stronger and more defined") is specific enough: don't ask them to choose between strength and looks. Motivation is nice-to-have: note it if they volunteer it, don't ask for it. Don't push on the timeline — a rough sense is enough.""",
     validation_rules=[
         ValidationRule(
             field_name="primary_goal",

@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
 
 interface Section {
   database_id: number;
@@ -17,7 +16,7 @@ interface ProgressSidebarProps {
 }
 
 // Define all sections for fitness_buddy
-const FOUNDER_BUDDY_SECTIONS = [
+const SECTIONS = [
   { id: 'goals', name: 'Goals', displayName: 'Goals' },
   { id: 'profile', name: 'Profile', displayName: 'Profile' },
   { id: 'schedule', name: 'Schedule', displayName: 'Schedule' },
@@ -32,7 +31,6 @@ export default function ProgressSidebar({
   userId,
   onEditBusinessPlan
 }: ProgressSidebarProps) {
-  const router = useRouter();
 
   // Get status for a section
   const getSectionStatus = (sectionId: string): 'pending' | 'in_progress' | 'completed' => {
@@ -51,10 +49,10 @@ export default function ProgressSidebar({
     }
     
     // Check if sections before this one are completed
-    const currentIndex = FOUNDER_BUDDY_SECTIONS.findIndex(s => 
+    const currentIndex = SECTIONS.findIndex(s => 
       currentSectionName.includes(s.id) || currentSectionName.includes(s.name.toLowerCase())
     );
-    const sectionIndex = FOUNDER_BUDDY_SECTIONS.findIndex(s => s.id === sectionId);
+    const sectionIndex = SECTIONS.findIndex(s => s.id === sectionId);
     
     if (currentIndex > sectionIndex) {
       return 'completed';
@@ -103,7 +101,7 @@ export default function ProgressSidebar({
         }}>
           Progress
         </div>
-        {FOUNDER_BUDDY_SECTIONS.map((section, index) => {
+        {SECTIONS.map((section, index) => {
           const status = getSectionStatus(section.id);
           const isCurrent = currentSection && (
             currentSection.name.toLowerCase().includes(section.id) ||
@@ -192,11 +190,7 @@ export default function ProgressSidebar({
           }}>
             <button
               onClick={() => {
-                if (onEditBusinessPlan) {
-                  onEditBusinessPlan();
-                } else {
-                  router.push(`/final-output/edit?thread_id=${threadId}&user_id=${userId}`);
-                }
+                onEditBusinessPlan?.();
               }}
               style={{
                 width: '100%',

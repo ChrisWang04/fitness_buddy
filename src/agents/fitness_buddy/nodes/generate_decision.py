@@ -15,7 +15,7 @@ safe default (keep asking) rather than wrongly advancing.
 
 import logging
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from core.llm import get_model
@@ -69,6 +69,9 @@ When to advance (IMPORTANT — bias strongly toward advancing; do NOT over-ask):
 - Never re-ask something the user already answered or clearly skipped — advance instead.
   Never ask the same question twice. (Advancing past a skipped detail is fine; inventing
   the user's answer to it is not — see the CRITICAL rule above.)
+- If the assistant's latest reply asks NO question (it only acknowledges what the user gave),
+  set "next": that reply has closed the section, and "stay" would end the turn with nothing
+  for the user to answer.
 - Do NOT set "stay" merely because the assistant asked a follow-up or confirmation question;
   if the user has already provided this section's core info, advance regardless of any
   pending question."""
@@ -97,12 +100,15 @@ async def generate_decision_node(state: FitnessBuddyState, config: RunnableConfi
     history = state.get("messages", [])
 
     # Anti-runaway guard (matches the reference: advance only on FRESH user input).
-    # This node runs right after generate_reply, so history[-1] is the reply we just
-    # produced. On a memory_updater→router loop-back, that reply was the OPENER for a
-    # newly-entered section and history[-2] is the previous assistant reply — there is
-    # no new user message to act on — so STAY and wait for the user. Without this, a
-    # single turn's directive would cascade through every section in one pass.
-    if len(history) < 2 or not isinstance(history[-2], HumanMessage):
+    # On a memory_updater→router loop-back, generate_reply just wrote the OPENER for
+    # a newly entered section: there is no new user message to act on, so STAY and
+    # wait for the user. Without this, a single turn's directive would cascade
+    # through every section in one pass.
+    #
+    # Read the explicit flag, not the shape of the history: the opener is now merged
+    # into the turn's first reply, so the old test ("history[-2] is not a
+    # HumanMessage") would no longer fire on a loop-back.
+    if state.get("loop_back_opener") or len(history) < 2:
         last_reply = history[-1] if history else None
         agent_output = ChatAgentOutput(
             reply=_extract_text(last_reply.content) if isinstance(last_reply, AIMessage) else "",

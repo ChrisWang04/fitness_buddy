@@ -1,5 +1,5 @@
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import langsmith
 import pytest
@@ -9,7 +9,7 @@ from langgraph.types import Interrupt
 
 from agents.agents import Agent
 from core.models import OpenAIModelName
-from schema import ChatHistory, ChatMessage, ServiceMetadata
+from schema import ChatHistory, InvokeResponse, ServiceMetadata
 
 
 def test_invoke(test_client, mock_agent) -> None:
@@ -24,73 +24,24 @@ def test_invoke(test_client, mock_agent) -> None:
     input_message = mock_agent.ainvoke.await_args.kwargs["input"]["messages"][0]
     assert input_message.content == QUESTION
 
-    output = ChatMessage.model_validate(response.json())
-    assert output.type == "ai"
-    assert output.content == ANSWER
+    result = InvokeResponse.model_validate(response.json())
+    assert result.output.type == "ai"
+    assert result.output.content == ANSWER
+    assert result.thread_id  # a new conversation gets a thread id minted for it
+    # user_id is optional on the request, so it must be optional on the response
+    # too: it used to be a required int there, and this call returned a 500.
+    assert result.user_id is None
 
 
-def test_invoke_custom_agent(test_client, mock_agent) -> None:
-    """Test that /invoke works with a custom agent_id path parameter."""
-    CUSTOM_AGENT = "custom_agent"
-    QUESTION = "What is the weather in Tokyo?"
-    CUSTOM_ANSWER = "The weather in Tokyo is sunny."
-    DEFAULT_ANSWER = "This is from the default agent."
+def test_unknown_agent_returns_404(test_client) -> None:
+    """An unknown agent id is a client error. get_agent is a plain dict lookup, so it
+    used to escape as a KeyError and come back as a 500."""
+    response = test_client.post("/no-such-agent/invoke", json={"message": "hi"})
+    assert response.status_code == 404
 
-    # Create a separate mock for the default agent
-    default_mock = AsyncMock()
-    default_mock.ainvoke.return_value = [
-        ("values", {"messages": [AIMessage(content=DEFAULT_ANSWER)]})
-    ]
-
-    # Configure our custom mock agent
-    mock_agent.ainvoke.return_value = [("values", {"messages": [AIMessage(content=CUSTOM_ANSWER)]})]
-
-    # Patch get_agent to return the correct agent based on the provided agent_id
-    def agent_lookup(agent_id):
-        if agent_id == CUSTOM_AGENT:
-            return mock_agent
-        return default_mock
-
-    with patch("service.service.get_agent", side_effect=agent_lookup):
-        response = test_client.post(f"/{CUSTOM_AGENT}/invoke", json={"message": QUESTION})
-        assert response.status_code == 200
-
-        # Verify custom agent was called and default wasn't
-        mock_agent.ainvoke.assert_awaited_once()
-        default_mock.ainvoke.assert_not_awaited()
-
-        input_message = mock_agent.ainvoke.await_args.kwargs["input"]["messages"][0]
-        assert input_message.content == QUESTION
-
-        output = ChatMessage.model_validate(response.json())
-        assert output.type == "ai"
-        assert output.content == CUSTOM_ANSWER  # Verify we got the custom agent's response
-
-
-def test_invoke_model_param(test_client, mock_agent) -> None:
-    """Test that the model parameter is correctly passed to the agent."""
-    QUESTION = "What is the weather in Tokyo?"
-    ANSWER = "The weather in Tokyo is sunny."
-    CUSTOM_MODEL = "claude-3.5-sonnet"
-    mock_agent.ainvoke.return_value = [("values", {"messages": [AIMessage(content=ANSWER)]})]
-
-    response = test_client.post("/invoke", json={"message": QUESTION, "model": CUSTOM_MODEL})
-    assert response.status_code == 200
-
-    # Verify the model was passed correctly in the config
-    mock_agent.ainvoke.assert_awaited_once()
-    config = mock_agent.ainvoke.await_args.kwargs["config"]
-    assert config["configurable"]["model"] == CUSTOM_MODEL
-
-    # Verify the response is still correct
-    output = ChatMessage.model_validate(response.json())
-    assert output.type == "ai"
-    assert output.content == ANSWER
-
-    # Verify an invalid model throws a validation error
-    INVALID_MODEL = "gpt-7-notreal"
-    response = test_client.post("/invoke", json={"message": QUESTION, "model": INVALID_MODEL})
-    assert response.status_code == 422
+    # /stream must refuse before streaming starts, or the 200 is already sent.
+    response = test_client.post("/no-such-agent/stream", json={"message": "hi"})
+    assert response.status_code == 404
 
 
 def test_invoke_custom_agent_config(test_client, mock_agent) -> None:
@@ -113,12 +64,12 @@ def test_invoke_custom_agent_config(test_client, mock_agent) -> None:
     assert config["configurable"]["additional_param"] == "value_foo"
 
     # Verify the response is still correct
-    output = ChatMessage.model_validate(response.json())
+    output = InvokeResponse.model_validate(response.json()).output
     assert output.type == "ai"
     assert output.content == ANSWER
 
     # Verify a reserved key in agent_config throws a validation error
-    INVALID_CONFIG = {"model": "gpt-4o"}
+    INVALID_CONFIG = {"thread_id": "not-allowed-here"}
     response = test_client.post(
         "/invoke", json={"message": QUESTION, "agent_config": INVALID_CONFIG}
     )
@@ -141,7 +92,7 @@ def test_invoke_interrupt(test_client, mock_agent) -> None:
     input_message = mock_agent.ainvoke.await_args.kwargs["input"]["messages"][0]
     assert input_message.content == QUESTION
 
-    output = ChatMessage.model_validate(response.json())
+    output = InvokeResponse.model_validate(response.json()).output
     assert output.type == "ai"
     assert output.content == INTERRUPT
 
@@ -233,7 +184,9 @@ async def test_stream(test_client, mock_agent) -> None:
         messages = []
         for line in response.iter_lines():
             if line and line.strip() != "data: [DONE]":  # Skip [DONE] message
-                messages.append(json.loads(line.lstrip("data: ")))
+                event = json.loads(line.lstrip("data: "))
+                if event["type"] != "metadata":  # first event: the thread id for the client
+                    messages.append(event)
 
         # Verify streamed tokens
         token_messages = [msg for msg in messages if msg["type"] == "token"]
@@ -288,7 +241,9 @@ async def test_stream_no_tokens(test_client, mock_agent) -> None:
         messages = []
         for line in response.iter_lines():
             if line and line.strip() != "data: [DONE]":  # Skip [DONE] message
-                messages.append(json.loads(line.lstrip("data: ")))
+                event = json.loads(line.lstrip("data: "))
+                if event["type"] != "metadata":  # first event: the thread id for the client
+                    messages.append(event)
 
         # Verify no token messages
         token_messages = [msg for msg in messages if msg["type"] == "token"]
@@ -328,7 +283,9 @@ def test_stream_interrupt(test_client, mock_agent) -> None:
         messages = []
         for line in response.iter_lines():
             if line and line.strip() != "data: [DONE]":  # Skip [DONE] message
-                messages.append(json.loads(line.lstrip("data: ")))
+                event = json.loads(line.lstrip("data: "))
+                if event["type"] != "metadata":  # first event: the thread id for the client
+                    messages.append(event)
 
         # Verify interrupt message
         assert len(messages) == 1
@@ -348,10 +305,40 @@ def test_info(test_client, mock_settings) -> None:
         assert response.status_code == 200
         output = ServiceMetadata.model_validate(response.json())
 
-    assert output.default_agent == "research-assistant"
+    assert output.default_agent == "fitness_buddy"
     assert len(output.agents) == 1
     assert output.agents[0].key == "base-agent"
     assert output.agents[0].description == "A base agent."
 
-    assert output.default_model == OpenAIModelName.GPT_4O_MINI
-    assert output.models == [OpenAIModelName.GPT_4O, OpenAIModelName.GPT_4O_MINI]
+    # Models are chosen server-side, so none are offered for selection.
+    assert output.default_model is None
+    assert output.models == []
+    assert {e.path for e in output.endpoints} >= {"/sections/{agent_id}", "/business_plan/{agent_id}"}
+
+
+def test_stream_separates_consecutive_replies(test_client, mock_agent) -> None:
+    """When a section advances, one turn streams two replies: the acknowledgement,
+    then the next section's opener. They must arrive as separate paragraphs, not
+    glued together ("...got it!Now let's...")."""
+    events = [
+        ("messages", (AIMessageChunk(content="Got it,", id="ack"), {"tags": []})),
+        ("messages", (AIMessageChunk(content=" noted.", id="ack"), {"tags": []})),
+        ("messages", (AIMessageChunk(content="How many days", id="opener"), {"tags": []})),
+        ("messages", (AIMessageChunk(content=" a week?", id="opener"), {"tags": []})),
+    ]
+
+    async def mock_astream(**kwargs):
+        for event in events:
+            yield event
+
+    mock_agent.astream = mock_astream
+
+    with test_client.stream("POST", "/stream", json={"message": "hi", "stream_tokens": True}) as response:
+        assert response.status_code == 200
+        tokens = [
+            json.loads(line.lstrip("data: "))["content"]
+            for line in response.iter_lines()
+            if line and line.strip() != "data: [DONE]" and '"type": "token"' in line
+        ]
+
+    assert "".join(tokens) == "Got it, noted.\n\nHow many days a week?"

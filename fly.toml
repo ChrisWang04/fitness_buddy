@@ -8,8 +8,12 @@ primary_region = "sjc"   # pick one near you: sjc (US-west), iad (US-east), lhr,
 [env]
   PORT = "8080"
   HOST = "0.0.0.0"
-  DATABASE_TYPE = "sqlite"
-  SQLITE_DB_PATH = "/tmp/fitness_buddy_checkpoints.db"
+  # Conversation checkpoints live in Supabase Postgres (schema "langgraph"), not on
+  # the machine: a SQLite file under /tmp was wiped on every deploy and restart,
+  # losing everyone's in-progress conversation (#20).
+  # Connection details are Fly secrets, not set here:
+  #   POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+  DATABASE_TYPE = "postgres"
 
 [http_service]
   internal_port = 8080

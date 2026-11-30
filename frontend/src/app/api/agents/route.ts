@@ -1,9 +1,8 @@
+import { backendAuthHeaders, getBackendUrl } from '@/lib/backend';
+
 export async function GET() {
   try {
-    const isLocal = process.env.NEXT_PUBLIC_API_ENV === 'local';
-    const apiUrl = isLocal 
-      ? process.env.VALUE_CANVAS_API_URL_LOCAL 
-      : process.env.VALUE_CANVAS_API_URL_PRODUCTION;
+    const apiUrl = getBackendUrl();
     
     // If API URL is not configured, return fallback
     if (!apiUrl) {
@@ -27,9 +26,7 @@ export async function GET() {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
-        ...(process.env.VALUE_CANVAS_API_TOKEN && {
-          'Authorization': `Bearer ${process.env.VALUE_CANVAS_API_TOKEN}`
-        })
+        ...backendAuthHeaders(),
       },
       signal: controller.signal
     });

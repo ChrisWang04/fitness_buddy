@@ -49,7 +49,7 @@ The user can then **edit the plan in place** and save it back to the database.
                   │                                         ↓                                │
                   │                                  implementation → END                    │
                   │                                                                          │
-                  │  LangGraph checkpointer (SQLite) — conversation state per thread_id      │
+                  │  LangGraph checkpointer (Postgres) — conversation state per thread_id    │
                   └───────────────┬───────────────────────────────────────┬─────────────────┘
                                   │                                       │
                     Supabase (PostgreSQL)                        LangSmith
@@ -129,7 +129,7 @@ fitness_buddy/
 
 **Agent:** LangGraph, LangChain, Anthropic Claude (Sonnet 4.6 for replies and the plan, Haiku 4.5
 for decisions and summaries), Pydantic · **Backend:** FastAPI, SSE, uv · **Data:** Supabase
-(PostgreSQL), LangGraph SQLite checkpointer · **Frontend:** Next.js 15, React 19, TypeScript,
+(PostgreSQL), LangGraph Postgres checkpointer (SQLite locally) · **Frontend:** Next.js 15, React 19, TypeScript,
 react-markdown + remark-gfm · **Ops:** Docker, Fly.io, Vercel, LangSmith (tracing + evals)
 
 ---

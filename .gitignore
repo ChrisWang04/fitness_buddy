@@ -225,5 +225,5 @@ frontend/.env.local
 frontend/.env*.local
 frontend/tsconfig.tsbuildinfo
 
-# Lock file (regenerate with uv sync)
-uv.lock
+# Local test-run output
+scripts/out/

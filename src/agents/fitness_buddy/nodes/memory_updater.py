@@ -114,7 +114,9 @@ async def _summarize_section(section: SectionID, history: list, config: Runnable
         f"{_format_transcript(history)}\n\n"
         f"This section covers: {template.description}\n"
         f"Summarize what the USER has told us, in 1-3 concise plain-text sentences. "
-        f"Use only what the user actually said. If little was provided, note what's still missing."
+        f"Use only what the user actually said. Do not infer motivations, reasons or "
+        f"preferences they didn't state, and ignore anything the Coach assumed or suggested "
+        f"that the user didn't confirm. If little was provided, note what's still missing."
     )
     model = get_model(AnthropicModelName.HAIKU_45)
     # Tag as skip_stream so these summary tokens are NOT pushed to the user-facing SSE
@@ -184,10 +186,11 @@ async def memory_updater_node(state: FitnessBuddyState, config: RunnableConfig) 
     # most recent one, so an ordinary "next" used to leave Preferences would fire
     # the whole plan the instant Nutrition opened, before the user answered a
     # single nutrition question. Require input the user actually gave *after*
-    # entering this section — the same "fresh input" test generate_decision uses
-    # (history[-1] is the reply we just wrote; history[-2] is the user's turn only
-    # if they just spoke, and another AI message on a loop-back opener).
-    has_fresh_user_input = len(history) >= 2 and isinstance(history[-2], HumanMessage)
+    # entering this section — the same "fresh input" test generate_decision uses:
+    # the loop_back_opener flag generate_reply sets on the opener pass. (This used
+    # to be inferred from two AI messages in a row; the opener is now merged into
+    # the turn's first reply, so that shape no longer exists.)
+    has_fresh_user_input = len(history) >= 2 and not state.get("loop_back_opener", False)
 
     # On the last section, "advance" doesn't mean "open the next section" — it means
     # generate the entire plan and end the conversation. So it must not happen while

@@ -22,8 +22,9 @@ same exchange into a structured routing decision.
 """
 
 import logging
+from uuid import uuid4
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from core.llm import get_model
@@ -34,6 +35,13 @@ from ..prompts import get_section_template
 from ..sections.base_prompt import BASE_RULES
 
 logger = logging.getLogger(__name__)
+
+
+def _text(content) -> str:
+    """Message content may be a plain string or a list of content blocks."""
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if isinstance(b, dict)).strip()
+    return (content or "").strip()
 
 
 def _strip_trailing_ai(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -80,11 +88,21 @@ async def generate_reply_node(state: FitnessBuddyState, config: RunnableConfig) 
 
     section_state = section_states.get(current.value)
     if not section_state or not section_state.content:
-        messages.append(SystemMessage(content=(
+        instruction = (
             f"IMPORTANT: You are now in the {current.value} section — a NEW section "
             "with no content yet. Follow this section's prompt to open it. Do NOT "
             "reference or restate content from previous sections."
-        )))
+        )
+        if state.get("turn_reply_id"):
+            # Loop-back opener: the reply just before this, in the same turn, already
+            # acknowledged the user's answer. Acknowledging it again reads as a
+            # duplicate ("Perfect, got it." / "Great, I've got all that noted!").
+            # Not applied on a fresh user turn, which still needs a response.
+            instruction += (
+                " The message right before this one already acknowledged their last "
+                "answer, so don't thank or acknowledge it again: open this section directly."
+            )
+        messages.append(SystemMessage(content=instruction))
 
     # Recent conversation, with any trailing assistant message(s) stripped so the
     # model input never ends on an AIMessage (the loop-back crash fix).
@@ -96,4 +114,32 @@ async def generate_reply_node(state: FitnessBuddyState, config: RunnableConfig) 
     response = await model.ainvoke(messages, config)
 
     logger.info("generate_reply | section=%s", current.value)
-    return {"messages": [response], "awaiting_user_input": True}
+
+    # Second reply in the same turn (the loop-back opener for a newly entered
+    # section): fold it into the turn's first reply instead of adding a second
+    # message, so each user turn gets exactly one assistant message. Returning a
+    # message with an existing id makes add_messages replace it in place. The
+    # client already streamed both, separated by a blank line, so the merged text
+    # matches what was shown.
+    reply_id = state.get("turn_reply_id")
+    if reply_id:
+        first = next(
+            (m for m in reversed(state.get("messages", [])) if getattr(m, "id", None) == reply_id),
+            None,
+        )
+        if first is not None:
+            merged = AIMessage(
+                content=f"{_text(first.content)}\n\n{_text(response.content)}", id=reply_id
+            )
+            return {"messages": [merged], "loop_back_opener": True, "awaiting_user_input": True}
+        # Can't find it (shouldn't happen): keep the opener rather than lose it.
+        return {"messages": [response], "loop_back_opener": True, "awaiting_user_input": True}
+
+    if not response.id:
+        response.id = str(uuid4())  # add_messages would assign one we couldn't track
+    return {
+        "messages": [response],
+        "turn_reply_id": response.id,
+        "loop_back_opener": False,
+        "awaiting_user_input": True,
+    }
