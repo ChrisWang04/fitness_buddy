@@ -36,7 +36,10 @@ Collected information:
 {collected}
 
 Write the plan with these parts:
-1. Overview — their goal and how this plan gets them there.
+1. Overview — open with a short "About you" recap restating their actual details: age, height,
+   weight, training experience, injuries, days per week and session length, and diet. Then
+   their goal and how this plan gets them there. (People trust a plan more when they can see
+   it was built on what they told you.)
 2. Weekly training split — which days and what focus, fitting their schedule, location, and equipment.
 3. Key exercises & progression — grounded in their available equipment; avoid anything that aggravates their injuries or that they dislike.
 4. Nutrition guidance — aligned with their diet pattern, restrictions, and goal.
