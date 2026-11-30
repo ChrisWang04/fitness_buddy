@@ -163,3 +163,14 @@ class FitnessBuddyState(MessagesState):
     # could answer a pending question. Bounds that to a single deferral, so a
     # chatty last section can never stall the plan forever.
     finish_deferred_once: bool = False
+
+    # Per-turn bookkeeping (reset by initialize_node at the start of every turn).
+    # When a section advances, the graph loop runs generate_reply twice in one turn:
+    # the acknowledgement, then the next section's opener. turn_reply_id is the id
+    # of this turn's reply, so the opener can REPLACE it with "ack + opener" (one
+    # message per user turn) instead of adding a second message.
+    turn_reply_id: str | None = None
+    # True while the current pass is that loop-back opener, i.e. there is no new
+    # user input to judge. generate_decision and memory_updater read this; they
+    # used to infer it from "two AI messages in a row", which merging removes.
+    loop_back_opener: bool = False

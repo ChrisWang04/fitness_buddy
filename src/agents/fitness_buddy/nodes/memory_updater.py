@@ -186,10 +186,11 @@ async def memory_updater_node(state: FitnessBuddyState, config: RunnableConfig) 
     # most recent one, so an ordinary "next" used to leave Preferences would fire
     # the whole plan the instant Nutrition opened, before the user answered a
     # single nutrition question. Require input the user actually gave *after*
-    # entering this section — the same "fresh input" test generate_decision uses
-    # (history[-1] is the reply we just wrote; history[-2] is the user's turn only
-    # if they just spoke, and another AI message on a loop-back opener).
-    has_fresh_user_input = len(history) >= 2 and isinstance(history[-2], HumanMessage)
+    # entering this section — the same "fresh input" test generate_decision uses:
+    # the loop_back_opener flag generate_reply sets on the opener pass. (This used
+    # to be inferred from two AI messages in a row; the opener is now merged into
+    # the turn's first reply, so that shape no longer exists.)
+    has_fresh_user_input = len(history) >= 2 and not state.get("loop_back_opener", False)
 
     # On the last section, "advance" doesn't mean "open the next section" — it means
     # generate the entire plan and end the conversation. So it must not happen while
